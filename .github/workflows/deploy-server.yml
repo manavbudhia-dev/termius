@@ -1,0 +1,31 @@
+name: Deploy sync server to Oracle
+
+on:
+  push:
+    branches: [main]
+    paths: ['server/**', '.github/workflows/deploy-server.yml']
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy over SSH
+        env:
+          HOST: ${{ secrets.ORACLE_HOST }}
+          USER: ${{ secrets.ORACLE_USER }}
+          KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          DOMAIN: ${{ vars.SYNC_DOMAIN }}
+        run: |
+          if [ -z "$HOST" ] || [ -z "$KEY" ]; then
+            echo "::notice::Add ORACLE_HOST, ORACLE_USER and ORACLE_SSH_KEY repo secrets to enable deploys."; exit 0
+          fi
+          USER="${USER:-ubuntu}"
+          mkdir -p ~/.ssh && printf '%s\n' "$KEY" > ~/.ssh/id && chmod 600 ~/.ssh/id
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          SSH="ssh -i ~/.ssh/id -o BatchMode=yes"
+          $SSH "$USER@$HOST" 'mkdir -p ~/zealterm-sync'
+          # data/ and .env stay on the server
+          rsync -az --delete --exclude data --exclude .env --exclude node_modules -e "$SSH" server/ "$USER@$HOST:~/zealterm-sync/"
+          $SSH "$USER@$HOST" "cd ~/zealterm-sync && DOMAIN='$DOMAIN' bash install.sh"

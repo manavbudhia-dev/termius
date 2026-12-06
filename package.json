@@ -1,0 +1,93 @@
+{
+  "name": "zealterm",
+  "version": "1.0.0",
+  "description": "SSH client: terminal, SFTP, port forwarding, snippets, encrypted sync, teams, session sharing, AI.",
+  "main": "desktop/main.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs && node dev/bridge.js",
+    "desktop": "node build.mjs && electron .",
+    "dist:win": "node build.mjs && electron-builder --win",
+    "dist:linux": "node build.mjs && electron-builder --linux",
+    "dist:mac": "node build.mjs && electron-builder --mac",
+    "android:sync": "node build.mjs && cap sync android",
+    "test:core": "node test/core.test.js",
+    "test:safety": "node test/core_safety.test.js",
+    "test:server": "node test/server_race.test.js"
+  },
+  "author": "Manav Budhia",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "ssh2": "^1.17.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.1.0",
+    "@capacitor/cli": "^9.1.0",
+    "@capacitor/core": "^9.1.0",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-search": "^0.16.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.63.0",
+    "ws": "^8.23.1"
+  },
+  "productName": "ZealTerm",
+  "build": {
+    "appId": "in.zealcoder.zealterm",
+    "productName": "ZealTerm",
+    "npmRebuild": false,
+    "buildDependenciesFromSource": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop/**",
+      "core/**",
+      "app/dist/**",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "desktop/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "desktop/icon.png",
+      "category": "Development"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "desktop/icon.png",
+      "category": "public.app-category.developer-tools"
+    },
+    "publish": null
+  }
+}
