@@ -15,7 +15,10 @@
     "test:safety": "node test/core_safety.test.js",
     "test:server": "node test/server_race.test.js"
   },
-  "author": "Manav Budhia",
+  "author": {
+    "name": "Manav Budhia",
+    "email": "manavbudhia-dev@users.noreply.github.com"
+  },
   "license": "UNLICENSED",
   "dependencies": {
     "ssh2": "^1.17.0"
@@ -79,7 +82,8 @@
         "deb"
       ],
       "icon": "desktop/icon.png",
-      "category": "Development"
+      "category": "Development",
+      "maintainer": "Manav Budhia <manavbudhia-dev@users.noreply.github.com>"
     },
     "mac": {
       "target": [
@@ -89,5 +93,6 @@
       "category": "public.app-category.developer-tools"
     },
     "publish": null
-  }
+  },
+  "homepage": "https://github.com/manavbudhia-dev/termius"
 }
