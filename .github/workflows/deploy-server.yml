@@ -9,6 +9,7 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Deploy over SSH
@@ -16,15 +17,26 @@ jobs:
           HOST: ${{ secrets.ORACLE_HOST }}
           USER: ${{ secrets.ORACLE_USER }}
           KEY: ${{ secrets.ORACLE_SSH_KEY }}
-          DOMAIN: ${{ vars.SYNC_DOMAIN }}
+          PORT: ${{ secrets.ORACLE_PORT }}
+          DOMAIN: ${{ vars.SYNC_DOMAIN || secrets.SYNC_DOMAIN }}
         run: |
           if [ -z "$HOST" ] || [ -z "$KEY" ]; then
             echo "::notice::Add ORACLE_HOST, ORACLE_USER and ORACLE_SSH_KEY repo secrets to enable deploys."; exit 0
           fi
-          USER="${USER:-ubuntu}"
-          mkdir -p ~/.ssh && printf '%s\n' "$KEY" > ~/.ssh/id && chmod 600 ~/.ssh/id
-          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          SSH="ssh -i ~/.ssh/id -o BatchMode=yes"
+          USER="${USER:-ubuntu}"; PORT="${PORT:-22}"
+          HOST="$(echo "$HOST" | tr -d '[:space:]')"; HOST="${HOST#*@}"   # tolerate "ubuntu@1.2.3.4" or stray spaces
+          echo "Checking that $PORT/tcp on the server is reachable from GitHub..."
+          if ! timeout 12 bash -c "</dev/tcp/$HOST/$PORT" 2>/dev/null; then
+            echo "::error::Cannot reach port $PORT on the server from GitHub Actions. The Oracle security list / VM firewall probably only allows SSH from your own IP. Allow 0.0.0.0/0 on port $PORT (key-only login) or deploy by hand with server/install.sh."
+            exit 1
+          fi
+          mkdir -p ~/.ssh && printf '%s\n' "$KEY" | tr -d '\r' > ~/.ssh/id && chmod 600 ~/.ssh/id
+          if ! ssh-keygen -y -f ~/.ssh/id >/dev/null 2>&1; then
+            echo "::error::ORACLE_SSH_KEY is not a usable private key (passphrase-protected, PuTTY .ppk, or pasted incompletely). Paste the full OpenSSH key including the BEGIN/END lines."
+            exit 1
+          fi
+          ssh-keyscan -T 10 -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          SSH="ssh -i ~/.ssh/id -p $PORT -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
           $SSH "$USER@$HOST" 'mkdir -p ~/zealterm-sync'
           # data/ and .env stay on the server
           rsync -az --delete --exclude data --exclude .env --exclude node_modules -e "$SSH" server/ "$USER@$HOST:~/zealterm-sync/"
