@@ -388,3 +388,15 @@ details.dash-sec summary { cursor: pointer; font-weight: 600; display: flex; ali
 .agent-summary > div:nth-child(2) { white-space: pre-wrap; }
 .pill.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
 .agent-summary .agent-step-head { justify-content: flex-start; }
+/* ---------- alerts & backups ---------- */
+.auto-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+.mobile .auto-grid { grid-template-columns: 1fr; }
+.auto-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.auto-head { display: flex; align-items: center; gap: 8px; } .auto-head .pill { margin-left: auto; } .auto-head .ico { color: var(--accent); }
+.auto-card p { margin: 0 0 8px; }
+.auto-log { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; } .auto-log .bad { color: var(--danger); } .auto-log .good { color: var(--ok); }
+.backup-row { display: flex; align-items: center; gap: 8px; } .backup-row span:first-child { flex: 1; }
+.alert-steps { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.alert-steps > div { display: flex; gap: 10px; align-items: flex-start; }
+.alert-steps > div > b { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-size: 12px; }
+.row > .field { flex: 1; }

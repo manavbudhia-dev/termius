@@ -20,6 +20,17 @@ A self-hosted SSH client for Windows/Linux/macOS (Electron) and Android (Capacit
 | Sync (Pro) | End-to-end encrypted sync across PC and phone. The server only stores ciphertext |
 | Teams (Team plan) | Shared team vaults (hosts, groups, keys, identities, snippets, forwards), members added by public-key fingerprint, the team key rotates when someone is removed |
 | Session sharing | Share a live terminal with a code. Viewers can watch or, if you allow it, type. End-to-end encrypted |
+| Server dashboard | CPU, RAM and disk; Docker apps with start, stop, restart, logs and shell; alerts when an app crashes; which app uses which port |
+| Fix this error | Spots failed commands. Built-in fixes for common problems (port in use, container name conflict, Docker permission, missing command, disk full) work without AI; AI handles the rest. Steps run in place |
+| Connection doctor | Explains why a server won't connect (DNS, firewall timeout or refused port, login problems), with Oracle Cloud steps and your current public IP |
+| One-tap deploy | Every Docker Compose project gets Deploy (git pull, then rebuild, shown live), restart and logs. Custom deploy command per project |
+| Risky-command guard | Asks before `rm -rf` on system or home folders, deleting Docker volumes, stopping SSH, firewall resets, disk formatting, `DROP DATABASE` and similar, with a plain explanation |
+| Smart saved commands | Offers to save a command after you run it 3 times; shows the most-used commands for each server |
+| AI agent | Give it a goal. It proposes one command at a time, waits for your approval (with an extra check on risky steps), reads the output and summarises at the end |
+| Phone alerts | A server-side monitor (cron, every 5 minutes) sends ntfy or Telegram notifications when an app goes down, a site stops answering, the disk or memory fills up, or an SSL certificate is near expiry, and again when it's fixed |
+| Backups | Daily tar backups of your app folders and Docker volumes, with automatic rotation and optional rclone upload to Google Drive. Download a backup or unpack a restore copy without touching live files |
+| Session summaries | Ask AI what you did on your servers, across your recorded sessions |
+| Voice and widget (Android) | Speak a command in English, Hindi or Hinglish; a home-screen widget shows whether each server is healthy |
 | Mobile | Extra-keys bar (Esc, Tab, Ctrl, Alt, arrows, Home/End, PgUp/PgDn, ^C ^D ^Z ^L), sticky Ctrl/Alt, a background service that keeps sessions alive, bottom navigation |
 
 ## Build the apps

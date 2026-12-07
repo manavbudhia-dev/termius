@@ -56,6 +56,8 @@ if (window.zealNative) {
 
 export const native = {
   kind: impl.kind,
+  /** Speech-to-text (Android only). Resolves to the recognised text. */
+  voice: impl.kind === 'android' ? async (opts = {}) => (await window.Capacitor.Plugins.ZealSsh.listen(opts)).text : null,
   call: (method, ...args) => impl.call(method, args),
   on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
 };

@@ -89,7 +89,8 @@ export class TermSession {
     this.keybar = h('div.keybar', KEYS.map(([label, seq]) => h('button.key', {
       'data-k': seq, type: 'button',
       onpointerdown: (e) => { e.preventDefault(); this.pressKey(seq, e.currentTarget); },
-    }, label)), h('button.key.accent', { type: 'button', onpointerdown: (e) => { e.preventDefault(); this.aiCommand(); } }, icon('sparkle', 14)));
+    }, label)), native.voice ? h('button.key.accent', { type: 'button', title: 'Speak a command', onpointerdown: (e) => { e.preventDefault(); this.voiceCommand(); } }, icon('mic', 14)) : null,
+    h('button.key.accent', { type: 'button', onpointerdown: (e) => { e.preventDefault(); this.aiCommand(); } }, icon('sparkle', 14)));
     this.fix = new FixPanel(this);
     this.fixBar = h('div.fix-bar', h('button.fix-chip', { type: 'button', onclick: () => { this.fixBar.classList.remove('show'); this.fix.open(this.lastFailed); } }, icon('sparkle', 14), h('span', 'Command failed. Fix this error')),
       h('button.fix-x', { type: 'button', title: 'Dismiss', onclick: () => this.fixBar.classList.remove('show') }, icon('x', 12)));
@@ -329,6 +330,21 @@ export class TermSession {
       { label: 'Insert', cls: 'primary', onClick: async () => { if (!cmd) await gen(); return cmd || false; } },
     ]);
     if (r) { this.userInput(r); this.term.focus(); }
+  }
+
+  /** Speak in English/Hindi/Hinglish -> a command is typed (not run) so you can check it first. */
+  async voiceCommand() {
+    if (!native.voice) return toast('Voice input works in the Android app', 'error');
+    let said;
+    try { said = (await native.voice({ prompt: 'Say what you want to do' })).trim(); } catch (e) { if (e.code !== 'CANCELLED') toast(e.message, 'error'); return; }
+    if (!said) return;
+    let cmd = said;
+    if (ai.aiReady()) {
+      toast(`Heard: "${said}"`);
+      try { cmd = await ai.commandFromSpeech(said, { cwdHint: this.ring.slice(-600) }); } catch (e) { toast(e.message, 'error'); return; }
+    }
+    this.userInput('\x15'); this.userInput(cmd); this.focus();
+    toast('Check the command, then press Enter to run it');
   }
 
   async aiExplain() {

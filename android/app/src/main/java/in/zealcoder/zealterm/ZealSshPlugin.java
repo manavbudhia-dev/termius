@@ -20,6 +20,13 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.ActivityCallback;
+import androidx.activity.result.ActivityResult;
+import android.app.Activity;
+import android.appwidget.AppWidgetManager;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
+import android.speech.RecognizerIntent;
 import com.jcraft.jsch.ChannelDirectTCPIP;
 import com.jcraft.jsch.ChannelExec;
 import com.jcraft.jsch.ChannelSftp;
@@ -214,10 +221,40 @@ public class ZealSshPlugin extends Plugin {
                 }
                 return true;
             }
+            case "setWidgetSources": {
+                JSONObject o = a.getJSONObject(0);
+                JSONArray src = o.optJSONArray("sources");
+                getContext().getSharedPreferences(StatusWidget.PREFS, Context.MODE_PRIVATE).edit().putString("sources", src == null ? "[]" : src.toString()).apply();
+                StatusWidget.requestUpdate(getContext());
+                return true;
+            }
             case "pickFiles": return new JSArray();
             case "pickFolder": return null;
             default: throw new CoreError("NO_METHOD", "Not supported on Android: " + m);
         }
+    }
+
+    // ---------- voice input (Android speech recognizer) ----------
+    @PluginMethod
+    public void listen(PluginCall call) {
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, call.getString("lang", "en-IN"));
+        i.putExtra(RecognizerIntent.EXTRA_PROMPT, call.getString("prompt", "Say what you want to do"));
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        try { startActivityForResult(call, i, "speechResult"); }
+        catch (ActivityNotFoundException e) { call.reject("Voice input isn't available on this phone (install the Google app).", "NO_VOICE"); }
+    }
+
+    @ActivityCallback
+    private void speechResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+            java.util.ArrayList<String> m = result.getData().getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            JSObject r = new JSObject();
+            r.put("text", m != null && !m.isEmpty() ? m.get(0) : "");
+            call.resolve(r);
+        } else call.reject("Cancelled", "CANCELLED");
     }
 
     interface SftpTask { Object run(ChannelSftp s) throws Exception; }

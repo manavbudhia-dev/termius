@@ -6,6 +6,6 @@ for (const f of ['index.html', 'styles.css']) fs.copyFileSync(`app/${f}`, `app/d
 if (fs.existsSync('app/icon.png')) fs.copyFileSync('app/icon.png', 'app/dist/icon.png');
 const ctx = await esbuild.context({
   entryPoints: ['app/src/main.js'], bundle: true, outdir: 'app/dist', format: 'iife', target: ['chrome100', 'safari15'],
-  minify: !watch, sourcemap: watch ? 'inline' : false, logLevel: 'info', loader: { '.woff2': 'file' },
+  minify: !watch, sourcemap: watch ? 'inline' : false, logLevel: 'info', loader: { '.woff2': 'file', '.sh': 'text' },
 });
 if (watch) await ctx.watch(); else { await ctx.rebuild(); await ctx.dispose(); }

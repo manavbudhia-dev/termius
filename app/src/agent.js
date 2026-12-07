@@ -21,12 +21,13 @@ export class AgentSession {
     this.stepsEl = h('div.agent-steps');
     const examples = ['Why is my app not working? Check containers and logs', 'Free up disk space safely', 'Is n8n healthy? Check status and recent errors', 'Which apps use which ports?', 'Check for pending security updates'];
     this.startBtn = btn('Start', () => this.begin(), 'primary', 'play');
+    const mic = native.voice ? btn('Speak', async () => { try { const t = await native.voice({ prompt: 'What should the agent do?' }); if (t) this.goalInput.value = t; } catch (e) { if (e.code !== 'CANCELLED') toast(e.message, 'error'); } }, '', 'mic') : null;
     this.el = h('div.dash-wrap.agent',
       h('div.dash-head', h('h2', icon('robot', 20), ' AI agent'), h('span.muted.small', hostTitle(host))),
       h('div.agent-intro', h('p.muted', 'Tell the agent what you want. It suggests one command at a time and waits for your OK before running anything.'),
         this.goalInput,
         h('div.row.wrap.agent-examples', examples.map((x) => h('button.tag', { onclick: () => { this.goalInput.value = x; this.goalInput.focus(); } }, x))),
-        h('div.row', this.startBtn, h('label.field.check.inline', this.autoSafe, h('span', 'Auto-run read-only checks (ls, logs, status…)')))),
+        h('div.row', this.startBtn, mic, h('label.field.check.inline', this.autoSafe, h('span', 'Auto-run read-only checks (ls, logs, status…)')))),
       this.stepsEl);
   }
   on(evt, fn) { this.listeners[evt]?.add(fn); return () => this.listeners[evt]?.delete(fn); }

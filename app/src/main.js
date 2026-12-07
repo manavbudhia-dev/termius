@@ -281,6 +281,7 @@ function onUnlocked() {
   app.render();
   app.applySettings();
   armAutoLock();
+  updateWidgetSources();
   if (store.account?.token) syncNow().then(() => app.render());
   if (!startedOnce) {
     startedOnce = true;
@@ -288,8 +289,21 @@ function onUnlocked() {
   }
 }
 
+// Android home-screen widget: tell it which servers report status (from Phone alerts setup).
+let widgetTimer;
+function updateWidgetSources() {
+  if (native.kind !== 'android' || !store.unlocked) return;
+  clearTimeout(widgetTimer);
+  widgetTimer = setTimeout(() => {
+    const server = store.account?.server;
+    const sources = server ? list('hosts').filter((x) => x.statusToken && x.alerts?.widget !== false).map((x) => ({ name: hostTitle(x), url: `${server}/api/status/${x.statusToken}` })) : [];
+    native.call('setWidgetSources', { sources }).catch(() => {});
+  }, 1000);
+}
+
 onChange((what) => {
   if (what === 'lock') { lockScreen(); return; }
+  if (what === 'data') updateWidgetSources();
   if (!store.unlocked) return;
   if (what === 'sync') { app.renderNav(); if (!app.activeTab() && app.view === 'teams') app.renderView(); return; }
   if (!app.activeTab()) app.renderView();

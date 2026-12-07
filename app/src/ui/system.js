@@ -1,25 +1,55 @@
 import { h, icon, btn, iconBtn, modal, form, toast, confirmDlg, promptDlg, copyText, fmtDate, fmtBytes } from './dom.js';
 import { store, saveSettings, changeMasterPassword, enableDeviceUnlock, lockVault, wipeVault, list, put, COLLECTIONS, persist, emit } from '../vault.js';
 import { THEMES } from '../themes.js';
-import { listLogs, readLog, deleteLog, clearLogs } from '../logs.js';
+import { listLogs, readLog, deleteLog, clearLogs, flushAllRecorders } from '../logs.js';
 import * as sync from '../sync.js';
 import { Terminal } from '@xterm/xterm';
 import { termOptions } from '../terminal.js';
 import { native } from '../transport.js';
 import { toastErr } from '../connect.js';
+import * as ai from '../ai.js';
 
 // ------------------- Logs -------------------
 const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '').replace(/\r/g, '');
 
 export function logsView(app) {
   const wrap = h('div.table', h('div.empty.small', 'Loading…'));
-  listLogs().then((logs) => {
+  flushAllRecorders().then(listLogs).then((logs) => {
     wrap.replaceChildren(...(logs.length ? logs.map((l) => h('div.trow', h('span', l.host), h('span.muted', fmtDate(l.start)), h('span.muted', fmtBytes(l.size)),
-      h('div.row', iconBtn('eye', 'View', () => viewLog(l)), iconBtn('download', 'Export', () => exportLog(l)), iconBtn('trash', 'Delete', async () => { await deleteLog(l.id); app.render(); }))))
+      h('div.row', iconBtn('sparkle', 'Summarize with AI', () => askLogs([l])), iconBtn('eye', 'View', () => viewLog(l)), iconBtn('download', 'Export', () => exportLog(l)), iconBtn('trash', 'Delete', async () => { await deleteLog(l.id); app.render(); }))))
       : [h('div.empty', store.settings.recordSessions ? 'Sessions you open are recorded here (encrypted, on this device only).' : 'Session recording is off. Enable it in Settings.')]));
   });
-  return h('div.view', h('div.view-head', h('h2', 'Session logs'), btn('Clear all', async () => { if (await confirmDlg('Clear logs', 'Delete all session recordings on this device?', 'Delete', true)) { await clearLogs(); app.render(); } }, 'danger', 'trash')), wrap);
+  return h('div.view', h('div.view-head', h('h2', 'Session logs'), h('div.row', btn('Ask AI about my sessions', () => askLogsDialog(), 'primary', 'sparkle'), btn('Clear all', async () => { if (await confirmDlg('Clear logs', 'Delete all session recordings on this device?', 'Delete', true)) { await clearLogs(); app.render(); } }, 'danger', 'trash'))), wrap);
 }
+/** Pick logs by server and time range, then ask a question (or just summarise). */
+async function askLogsDialog() {
+  await flushAllRecorders(); // include sessions that are still open
+  const logs = await listLogs();
+  if (!logs.length) return toast('No session logs yet', 'error');
+  const hosts = [...new Set(logs.map((l) => l.host))];
+  const hostSel = h('select.input', h('option', { value: '' }, 'All servers'), hosts.map((x) => h('option', { value: x }, x)));
+  const range = h('select.input', [['1', 'Last 24 hours'], ['7', 'Last 7 days'], ['30', 'Last 30 days']].map(([v, t]) => h('option', { value: v }, t)));
+  const question = h('input.input', { placeholder: 'e.g. What did I change on the server yesterday? (empty = summary)' });
+  const r = await modal('Ask AI about my sessions', h('div', h('div.row', h('label.field', h('span', 'Server'), hostSel), h('label.field', h('span', 'Time'), range)), h('label.field', h('span', 'Question'), question)),
+    [{ label: 'Cancel', value: null }, { label: 'Ask', cls: 'primary', onClick: () => ({ host: hostSel.value, days: Number(range.value), q: question.value.trim() }) }]);
+  if (!r) return;
+  const since = Date.now() - r.days * 86400000;
+  const pick = logs.filter((l) => l.start >= since && (!r.host || l.host === r.host));
+  if (!pick.length) return toast('No sessions in that range', 'error');
+  askLogs(pick, r.q);
+}
+
+async function askLogs(pick, question) {
+  if (!ai.aiReady()) return toast('Add your AI key in Settings → AI assistant', 'error');
+  const out = h('div.ai-out', h('div.row', h('div.spinner.small'), h('span.muted', `Reading ${pick.length} session(s)…`)));
+  modal(question ? 'Answer' : 'Session summary', out, [], { wide: true });
+  try {
+    const parts = [];
+    for (const l of pick.slice(0, 25)) parts.push(`=== ${l.host} · ${fmtDate(l.start)} ===\n${stripAnsi(await readLog(l.id)).slice(-8000)}`);
+    out.textContent = await ai.summarize(parts.join('\n\n'), question);
+  } catch (e) { out.textContent = e.message; }
+}
+
 async function viewLog(l) {
   const el = h('div.log-view');
   modal(`${l.host} — ${fmtDate(l.start)}`, el, [], { wide: true });
