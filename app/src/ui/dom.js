@@ -69,14 +69,26 @@ export function toast(msg, kind = 'info', ms = 3200) {
 
 export function modal(title, body, actions = [], { wide = false, onClose } = {}) {
   return new Promise((resolve) => {
-    const close = (v) => { overlay.remove(); document.removeEventListener('keydown', onKey); onClose && onClose(); resolve(v); };
-    const onKey = (e) => { if (e.key === 'Escape') close(null); };
-    const foot = h('div.modal-foot', actions.map((a) => btn(a.label, async () => {
-      if (a.onClick) { const r = await a.onClick(); if (r === false) return; close(r === undefined ? a.value : r); } else close(a.value);
+    let closed = false, busy = false;
+    const close = (v) => {
+      if (closed) return; closed = true;
+      overlay.remove(); document.removeEventListener('keydown', onKey);
+      if (!document.querySelector('.overlay')) document.body.classList.remove('has-modal');
+      onClose && onClose(); resolve(v);
+    };
+    const onKey = (e) => { if (e.key === 'Escape' && [...document.querySelectorAll('.overlay')].pop() === overlay) close(null); };
+    // ignore double clicks: "Save & connect" clicked twice must not open two sessions
+    const foot = h('div.modal-foot', actions.map((a) => btn(a.label, async (ev) => {
+      if (busy || closed) return;
+      if (!a.onClick) return close(a.value);
+      busy = true; foot.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      try { const r = await a.onClick(); if (r !== false) close(r === undefined ? a.value : r); }
+      finally { busy = false; if (!closed) foot.querySelectorAll('button').forEach((b) => { b.disabled = false; }); }
     }, a.cls || '')));
     const box = h('div.modal' + (wide ? '.wide' : ''), h('div.modal-head', h('h3', title), iconBtn('x', 'Close', () => close(null))), h('div.modal-body', body), actions.length ? foot : null);
     const overlay = h('div.overlay', { onmousedown: (e) => { if (e.target === overlay) close(null); } }, box);
     document.body.appendChild(overlay);
+    document.body.classList.add('has-modal');
     document.addEventListener('keydown', onKey);
     setTimeout(() => { if (box.contains(document.activeElement)) return; const f = box.querySelector('input:not([type=checkbox]),textarea,select'); f && f.focus(); }, 30);
     box._close = close;

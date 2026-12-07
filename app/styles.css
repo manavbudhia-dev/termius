@@ -203,7 +203,7 @@ button.tag { cursor: pointer; } button.tag.on { background: var(--accent); color
 .editor { min-height: 55vh; font-size: 13px; line-height: 1.5; white-space: pre; }
 
 /* modal, menu, toast */
-.overlay { position: fixed; inset: 0; background: #0009; display: grid; place-items: center; z-index: 100; padding: 16px; animation: fade .15s; backdrop-filter: blur(2px); }
+.overlay { position: fixed; inset: 0; background: rgba(6, 8, 13, .72); display: grid; place-items: center; z-index: 100; padding: 16px; animation: fade .15s; }
 @keyframes fade { from { opacity: 0; } }
 .modal { width: min(520px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; background: var(--bg2); border: 1px solid var(--line2); border-radius: 14px; box-shadow: 0 30px 80px #0008; animation: pop .18s; }
 .modal.wide { width: min(900px, 100%); }
@@ -287,3 +287,7 @@ details.more summary::before { content: '▸ '; } details.more[open] summary::be
 .nav-head { margin: 14px 11px 4px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); opacity: .7; }
 .mobile .steps { flex-direction: column; }
 .seg.full button.on { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+
+/* nothing animates behind an open dialog (keeps the GPU idle) */
+body.has-modal .spinner { animation-play-state: paused; }
+body.has-modal .term-surface .xterm-cursor-blink { animation: none !important; }
