@@ -402,6 +402,25 @@ class SshCore extends EventEmitter {
     return { status: r.status, body: await r.text() };
   }
 
+  // ---------- connection doctor ----------
+  async resolveHost({ host }) {
+    const dns = require('dns').promises;
+    try { const r = await dns.lookup(host, { all: true }); return { ok: true, addresses: r.map((x) => x.address) }; }
+    catch (e) { return { ok: false, error: e.code || e.message }; }
+  }
+  /** TCP reachability: 'open' (and the banner if any), 'refused', 'timeout' or another error code. */
+  async probeTcp({ host, port, timeoutMs = 6000 }) {
+    return new Promise((resolve) => {
+      const t0 = Date.now(); let done = false, banner = '';
+      const sock = net.connect({ host, port: Number(port) });
+      const finish = (r) => { if (done) return; done = true; clearTimeout(timer); sock.destroy(); resolve({ ...r, ms: Date.now() - t0 }); };
+      const timer = setTimeout(() => finish({ state: banner ? 'open' : (sock.connecting ? 'timeout' : 'open'), banner }), timeoutMs);
+      sock.on('connect', () => { setTimeout(() => finish({ state: 'open', banner }), 1500); });
+      sock.on('data', (d) => { banner += d.toString(); if (banner.includes('\n')) finish({ state: 'open', banner: banner.trim().slice(0, 200) }); });
+      sock.on('error', (e) => finish({ state: e.code === 'ECONNREFUSED' ? 'refused' : (e.code === 'ETIMEDOUT' ? 'timeout' : 'error'), error: e.code || e.message }));
+    });
+  }
+
   async platform() { return { os: process.platform, kind: 'desktop', features: ['localfs', 'telnet', 'agent', 'sshconfig'] }; }
 
   closeAll() { for (const id of [...this.conns.keys()]) this.closeConn(id); }

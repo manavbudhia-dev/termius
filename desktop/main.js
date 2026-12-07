@@ -22,7 +22,7 @@ const CORE_METHODS = new Set([
   'sftpRealpath', 'sftpList', 'sftpStat', 'sftpMkdir', 'sftpRmdir', 'sftpUnlink', 'sftpRename', 'sftpChmod',
   'sftpRemoveRecursive', 'sftpReadFile', 'sftpWriteFile', 'sftpDownload', 'sftpUpload',
   'localHome', 'localList', 'localJoin', 'localParent', 'localMkdir', 'localRemove', 'localRename', 'readSshConfig', 'readLocalFile',
-  'forwardStart', 'forwardStop', 'listForwards', 'http', 'platform',
+  'forwardStart', 'forwardStop', 'listForwards', 'http', 'platform', 'resolveHost', 'probeTcp',
 ]);
 
 const secureFile = () => path.join(app.getPath('userData'), 'secure.json');

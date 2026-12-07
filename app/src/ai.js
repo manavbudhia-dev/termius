@@ -4,7 +4,7 @@
 import { native } from './transport.js';
 import { store } from './vault.js';
 
-async function complete(system, user, maxTokens = 400) {
+export async function complete(system, user, maxTokens = 400) {
   const ai = store.settings.ai || {};
   if (!ai.apiKey) throw new Error('Add an AI API key in Settings → AI assistant');
   if (ai.provider === 'anthropic') {
@@ -47,3 +47,43 @@ export async function suggestCompletion(prefix, history) {
 }
 
 export const aiReady = () => !!store.settings.ai?.apiKey;
+
+/** Pull the first JSON object out of a model reply (tolerates code fences and prose around it). */
+export function parseJSON(text) {
+  const t = text.replace(/```(?:json)?/gi, '');
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a < 0 || b <= a) throw new Error('AI reply was not in the expected format');
+  return JSON.parse(t.slice(a, b + 1));
+}
+
+const LANG = 'Reply in simple English a beginner understands. If the user writes Hindi or Hinglish, reply in Hinglish.';
+
+/** Explain a failed command and propose fix commands. */
+export async function fixError({ command, output, host }) {
+  const sys = `You help a beginner fix errors on a Linux server over SSH. ${LANG}
+Return ONLY JSON: {"problem":"one or two short sentences, what went wrong","steps":[{"explain":"what this does","command":"exact shell command"}],"note":"optional warning or empty"}
+Rules: at most 4 steps; commands must be safe and specific to the output; never delete data, volumes or databases unless the user asked; prefer checking commands first (e.g. who uses a port) before changing things; if a step would stop another app, say so in explain.`;
+  const r = await complete(sys, `Server: ${host || 'Linux'}\nCommand: ${command || '(unknown)'}\nOutput (last part):\n${output.slice(-5000)}`, 900);
+  return parseJSON(r);
+}
+
+/** One step of the agent loop: given the goal and what happened so far, propose the next command or finish. */
+export async function agentStep({ goal, history, host }) {
+  const sys = `You are an assistant operating a Linux server over SSH for a beginner, one command at a time. The user approves every command before it runs. ${LANG}
+Return ONLY JSON, either {"thought":"short reason","command":"next single shell command","risky":true|false}
+or {"done":true,"summary":"what was done / what the user should know"}.
+Rules: non-interactive commands only (no editors, no prompts; use -y where safe); prefer read-only checks before changes; never delete volumes, databases or user data unless the goal explicitly says so; mark risky=true for anything that stops/removes/overwrites; stop after the goal is met; at most 12 steps.`;
+  const hist = history.map((h, i) => `Step ${i + 1}: $ ${h.command}\nexit ${h.code}\n${(h.output || '').slice(-1500)}`).join('\n\n');
+  return parseJSON(await complete(sys, `Server: ${host}\nGoal: ${goal}\n\n${hist || 'No commands run yet.'}`, 700));
+}
+
+/** Summarise terminal session logs, optionally answering a question about them. */
+export async function summarize(text, question) {
+  const sys = `You read terminal session logs from the user's servers. ${LANG} Be concise: bullet points of what was done, what failed, and anything left unfinished.`;
+  return complete(sys, `${question ? 'Question: ' + question + '\n\n' : ''}Logs:\n${text.slice(-60000)}`, 1200);
+}
+
+/** Natural-language voice/text request -> command (re-uses generateCommand but allows Hinglish). */
+export async function commandFromSpeech(text, ctx = {}) {
+  return generateCommand(`${text} (the request may be in Hindi or Hinglish)`, ctx);
+}

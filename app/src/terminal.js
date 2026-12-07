@@ -9,6 +9,10 @@ import { openHostConn, errText } from './connect.js';
 import { Recorder } from './logs.js';
 import { h, icon, btn, iconBtn, toast, modal, copyText } from './ui/dom.js';
 import * as ai from './ai.js';
+import { FixPanel, looksLikeError } from './fixer.js';
+import { showDoctor } from './doctor.js';
+import { editHost } from './ui/hosts.js';
+import { get as vaultGet } from './vault.js';
 
 const bySid = new Map();
 // Output can reach us before the shell() call has returned its sid (Android batches events on another
@@ -72,7 +76,11 @@ export class TermSession {
       'data-k': seq, type: 'button',
       onpointerdown: (e) => { e.preventDefault(); this.pressKey(seq, e.currentTarget); },
     }, label)), h('button.key.accent', { type: 'button', onpointerdown: (e) => { e.preventDefault(); this.aiCommand(); } }, icon('sparkle', 14)));
-    this.el = h('div.term-wrap', this.termEl, this.searchBox, this.overlay, this.suggest, this.keybar);
+    this.fix = new FixPanel(this);
+    this.fixBar = h('div.fix-bar', h('button.fix-chip', { type: 'button', onclick: () => { this.fixBar.classList.remove('show'); this.fix.open(this.lastFailed); } }, icon('sparkle', 14), h('span', 'Command failed. Fix this error')),
+      h('button.fix-x', { type: 'button', title: 'Dismiss', onclick: () => this.fixBar.classList.remove('show') }, icon('x', 12)));
+    this.outTotal = 0;
+    this.el = h('div.term-wrap', this.termEl, this.searchBox, this.overlay, this.fix.el, this.fixBar, this.suggest, this.keybar);
 
     this.term = new Terminal(termOptions());
     this.fit = new FitAddon(); this.search = new SearchAddon();
@@ -93,7 +101,7 @@ export class TermSession {
 
   mount(parent) {
     if (this.el.parentNode !== parent) parent.appendChild(this.el);
-    if (!this.opened) { this.term.open(this.termEl); this.opened = true; this.ro.observe(this.el); }
+    if (!this.opened) { this.term.open(this.termEl); this.opened = true; this.ro.observe(this.termEl); }
     requestAnimationFrame(() => this.refit());
   }
   refit() { if (this.fixedSize || !this.el.isConnected || !this.el.offsetWidth) return; try { this.fit.fit(); } catch {} }
@@ -147,6 +155,8 @@ export class TermSession {
 
   receive(d) {
     this.term.write(d);
+    this.outTotal += d.length;
+    if (this.pendingCmd) { clearTimeout(this.errTimer); this.errTimer = setTimeout(() => this.checkError(), 700); }
     this.ring = (this.ring + d).slice(-64000);
     this.rec?.push(d);
     this.listeners.output.forEach((f) => f(d));
@@ -161,8 +171,14 @@ export class TermSession {
   }
 
   track(d) {
+    // once the user starts typing the next command, stop watching the previous command's output
+    if (this.pendingCmd && d !== '\r' && !d.startsWith('\x1b')) { clearTimeout(this.errTimer); this.pendingCmd = null; }
     if (this.line === '' && d !== '\r') this.secret = this.atSecretPrompt();
-    if (d === '\r') { if (this.line && !this.secret && !this.atSecretPrompt()) remember(this.line); this.line = ''; this.secret = false; }
+    if (d === '\r') {
+      if (this.line !== '') this.beginCommand(this.line == null ? '(command)' : this.line);
+      if (this.line && !this.secret && !this.atSecretPrompt()) remember(this.line);
+      this.line = ''; this.secret = false;
+    }
     else if (d === '\x7f' || d === '\b') { if (this.line != null) this.line = this.line.slice(0, -1); }
     else if (d === '\x03' || d === '\x15') this.line = '';
     else if (d.startsWith('\x1b') || d === '\t' || d.length > 1 && /[\x00-\x1f]/.test(d)) this.line = null;
@@ -200,6 +216,34 @@ export class TermSession {
     const suffix = text.slice(this.line.length);
     this.userInput(suffix);
     this.term.focus();
+  }
+
+  // ---------- error detection ----------
+  beginCommand(command) {
+    this.pendingCmd = { command, start: this.outTotal };
+    this.fixBar.classList.remove('show');
+    clearTimeout(this.errTimer);
+  }
+  checkError() {
+    const p = this.pendingCmd; if (!p) return;
+    const n = this.outTotal - p.start;
+    if (n <= 0) return;
+    const out = this.ring.slice(-Math.min(n, this.ring.length));
+    if (looksLikeError(out)) { this.lastFailed = { command: p.command, output: out }; this.fixBar.classList.add('show'); }
+  }
+  /** Type a command and press Enter, as if the user did (goes through the same checks). */
+  runCommand(cmd) {
+    if (this.state !== 'connected') return toast('Not connected', 'error');
+    this.fix.hide();
+    this.userInput('\x15'); // clear anything half-typed
+    this.userInput(cmd);
+    this.userInput('\r');
+    this.focus();
+  }
+  openFix() {
+    if (this.lastFailed) return this.fix.open(this.lastFailed);
+    const out = this.ring.slice(-4000);
+    this.fix.open({ command: this.pendingCmd?.command || '(last command)', output: out }, { forceAi: false });
   }
 
   // ---------- search ----------
@@ -247,9 +291,21 @@ export class TermSession {
       o.replaceChildren(
         h('div.ov-title', this.state === 'error' ? 'Connection failed' : 'Session closed'),
         this.statusMsg ? h('div.muted', this.statusMsg) : null,
-        h('div.row', this.opts.backend ? null : btn('Reconnect', () => this.start(), 'primary', 'refresh'), btn('Close tab', () => this.onCloseRequest && this.onCloseRequest())),
+        h('div.row', this.opts.backend ? null : btn('Reconnect', () => this.start(), 'primary', 'refresh'),
+          this.lastError && !this.opts.backend ? btn('Diagnose', () => this.diagnose(), '', 'search') : null,
+          btn('Close tab', () => this.onCloseRequest && this.onCloseRequest())),
       );
     } else o.replaceChildren();
+  }
+
+  diagnose() {
+    showDoctor(this.host, this.lastError, {
+      onRetry: () => this.start(),
+      onEdit: async () => {
+        const saved = this.host.id && vaultGet('hosts', this.host.id) ? await editHost(vaultGet('hosts', this.host.id)) : await editHost({ ...this.host, id: undefined });
+        if (saved) { this.host = saved; this.title = hostTitle(saved); this.start(); }
+      },
+    });
   }
 
   async start() {
@@ -268,6 +324,7 @@ export class TermSession {
       const { sid } = await native.call('shell', connId, { cols: this.term.cols, rows: this.term.rows, env: r.cfg.env });
       if (this.disposed) { native.call('closeConn', connId).catch(() => {}); return; }
       this.sid = sid;
+      this.lastError = null;
       this.setState('connected');
       if (store.settings.recordSessions) this.rec = new Recorder({ host: hostTitle(this.host), hostId: this.host.id });
       bindSid(sid, this);
@@ -278,6 +335,7 @@ export class TermSession {
       if (snip) setTimeout(() => this.send(snip.script.replace(/\n/g, '\r') + '\r'), 600);
     } catch (e) {
       if (connId && !this.sid) { native.call('closeConn', connId).catch(() => {}); this.connId = null; }
+      this.lastError = e;
       if (!this.disposed) this.setState(e.code === 'CANCELLED' ? 'closed' : 'error', errText(e));
     } finally { this.starting = false; }
   }

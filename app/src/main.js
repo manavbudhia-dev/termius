@@ -5,6 +5,7 @@ import { flushAllRecorders } from './logs.js';
 import { native, isMobileDevice } from './transport.js';
 import { TermSession } from './terminal.js';
 import { SftpSession } from './sftp.js';
+import { DashboardSession } from './dashboard.js';
 import { hostsView } from './ui/hosts.js';
 import { keychainView, snippetsView, forwardsView, knownHostsView, startRule, resolveSnippet } from './ui/vaultviews.js';
 import { logsView, settingsView, teamsView } from './ui/system.js';
@@ -25,13 +26,13 @@ const app = {
   // ---------- sessions ----------
   sessionsFor(hostId) { return this.tabs.some((t) => t.host?.id === hostId && t.kind === 'term'); },
   activeTab() { return this.tabs.find((t) => t.id === this.active); },
-  activeTerminal() { const t = this.activeTab(); return t && t.kind !== 'sftp' ? t.session : this.tabs.filter((x) => x.kind === 'term').at(-1)?.session; },
+  activeTerminal() { const t = this.activeTab(); return t && (t.kind === 'term' || t.kind === 'shared') ? t.session : this.tabs.filter((x) => x.kind === 'term').at(-1)?.session; },
 
   addTab(kind, session, host) {
     const tab = { id: session.id, kind, session, host, title: session.title };
     this.tabs.push(tab);
     session.onCloseRequest = () => this.closeTab(tab.id);
-    if (kind !== 'sftp') {
+    if (kind === 'term' || kind === 'shared') {
       session.onInput = (d, from) => { if (this.broadcast) for (const t of this.tabs) if (t.kind === 'term' && t.session !== from && t.session.state === 'connected') t.session.send(d); };
       session.on('status', () => this.renderTabs());
     }
@@ -42,6 +43,11 @@ const app = {
   },
   openTerminal(host) { return this.addTab('term', new TermSession(host), host); },
   openSftp(host) { return this.addTab('sftp', new SftpSession(host), host); },
+  openDashboard(host) {
+    const existing = this.tabs.find((t) => t.kind === 'dash' && t.host?.id === host.id && host.id);
+    if (existing) return this.selectTab(existing.id);
+    return this.addTab('dash', new DashboardSession(host, this), host);
+  },
   joinShared(code) {
     try { const b = new GuestBackend(code); return this.addTab('shared', new TermSession({ address: 'shared' }, { backend: b, title: 'Shared session' }), null); }
     catch (e) { toastErr(e); }
@@ -55,7 +61,7 @@ const app = {
   },
   selectTab(id) { this.active = id; this.render(); },
 
-  applySettings() { for (const t of this.tabs) if (t.kind !== 'sftp') t.session.applySettings(); document.documentElement.dataset.theme = store.settings.theme === 'paper' ? 'light' : 'dark'; },
+  applySettings() { for (const t of this.tabs) if (t.kind === 'term' || t.kind === 'shared') t.session.applySettings(); document.documentElement.dataset.theme = store.settings.theme === 'paper' ? 'light' : 'dark'; },
 
   popMenu(anchor, items) {
     document.querySelector('.popmenu')?.remove();
@@ -71,7 +77,7 @@ const app = {
   // ---------- terminal toolbar ----------
   sessionTools(tab) {
     const s = tab.session;
-    const term = tab.kind !== 'sftp';
+    const term = tab.kind === 'term' || tab.kind === 'shared';
     const share = async () => {
       if (s.share?.active) {
         const allow = h('input', { type: 'checkbox', checked: s.share.allowInput, onchange: () => s.share.setAllowInput(allow.checked) });
@@ -93,10 +99,11 @@ const app = {
     };
     const snippetsMenu = (anchor) => this.popMenu(anchor, list('snippets').map((sn) => [sn.name, async () => { const sc = await resolveSnippet(sn); if (sc != null) s.send(sc.replace(/\n/g, '\r') + '\r'); s.focus(); }]).concat([[list('snippets').length ? '— Manage snippets' : 'No snippets — create one', () => { this.active = null; this.view = 'snippets'; this.render(); }]]));
     return [
+      tab.host && tab.kind !== 'dash' ? iconBtn('gauge', 'Server dashboard', () => this.openDashboard(tab.host)) : null,
       term && tab.host ? iconBtn('sftp', 'Open SFTP for this host', () => this.openSftp(tab.host)) : null,
       term && tab.kind === 'term' ? iconBtn('code', 'Snippets', (e) => snippetsMenu(e.currentTarget)) : null,
       term ? iconBtn('sparkle', 'AI command (Ctrl+Shift+I)', () => s.aiCommand()) : null,
-      term ? iconBtn('bolt', 'AI explain selection/output', () => s.aiExplain()) : null,
+      term ? iconBtn('bolt', 'Fix the last error', () => s.openFix()) : null,
       term ? iconBtn('search', 'Search (Ctrl+Shift+F)', () => s.toggleSearch(true)) : null,
       tab.kind === 'term' ? iconBtn('share', s.share?.active ? `Sharing (${s.share.guests} viewers)` : 'Share session live', share, s.share?.active ? 'on' : '') : null,
     ];
@@ -161,15 +168,15 @@ const app = {
       this.mobileBar.style.display = n && !this.active ? '' : 'none';
       return;
     }
-    const tabEl = (t) => h('div.tab' + (t.id === this.active ? '.on' : '') + (t.session.state === 'connected' || t.kind === 'sftp' ? '' : '.dim'), { onclick: () => this.selectTab(t.id), onauxclick: (e) => { if (e.button === 1) this.closeTab(t.id); } },
-      icon(t.kind === 'sftp' ? 'sftp' : t.kind === 'shared' ? 'eye' : 'terminal', 14), h('span', t.title), t.session.share?.active ? icon('share', 12) : null,
+    const tabEl = (t) => h('div.tab' + (t.id === this.active ? '.on' : '') + (t.session.state === 'connected' || t.kind === 'sftp' || t.kind === 'dash' ? '' : '.dim'), { onclick: () => this.selectTab(t.id), onauxclick: (e) => { if (e.button === 1) this.closeTab(t.id); } },
+      icon(t.kind === 'sftp' ? 'sftp' : t.kind === 'shared' ? 'eye' : t.kind === 'dash' ? 'gauge' : 'terminal', 14), h('span', t.title), t.session.share?.active ? icon('share', 12) : null,
       h('button.tab-x', { onclick: (e) => { e.stopPropagation(); this.closeTab(t.id); }, title: 'Close' }, icon('x', 12)));
-    const terms = this.tabs.filter((t) => t.kind !== 'sftp').length;
+    const terms = this.tabs.filter((t) => t.kind === 'term' || t.kind === 'shared').length;
     this.tabsEl.replaceChildren(
       h('div.tab.home' + (this.active == null ? '.on' : ''), { onclick: () => { this.active = null; this.render(); } }, icon('server', 14), h('span', 'Vault')),
       ...this.tabs.map(tabEl),
       h('div.spacer'),
-      terms > 1 ? h('button.tool' + (this.split ? '.on' : ''), { onclick: () => { this.split = !this.split; if (this.split && !this.active) this.active = this.tabs.find((t) => t.kind !== 'sftp').id; this.render(); }, title: 'Split view: show all terminals' }, icon('split', 16), h('span', 'Split')) : null,
+      terms > 1 ? h('button.tool' + (this.split ? '.on' : ''), { onclick: () => { this.split = !this.split; if (this.split && !this.active) this.active = this.tabs.find((t) => t.kind === 'term' || t.kind === 'shared').id; this.render(); }, title: 'Split view: show all terminals' }, icon('split', 16), h('span', 'Split')) : null,
       terms > 1 ? h('button.tool' + (this.broadcast ? '.on.warn' : ''), { onclick: () => { this.broadcast = !this.broadcast; this.renderTabs(); toast(this.broadcast ? 'Broadcast ON: typing goes to every open terminal' : 'Broadcast off', this.broadcast ? 'warn' : 'info'); this.activeTab()?.session.focus(); }, title: 'Broadcast input to all terminals' }, icon('broadcast', 16), h('span', 'Broadcast')) : null,
     );
   },
@@ -180,11 +187,12 @@ const app = {
     this.workEl.style.display = tab ? '' : 'none';
     this.viewEl.style.display = tab ? 'none' : '';
     if (!tab) { this.workEl.querySelectorAll('.term-wrap, .sftp-wrap').forEach((e) => e.remove()); return; }
-    const showSplit = this.split && !mobile && tab.kind !== 'sftp';
-    const visible = showSplit ? this.tabs.filter((t) => t.kind !== 'sftp') : [tab];
+    const isTerm = (t) => t.kind === 'term' || t.kind === 'shared';
+    const showSplit = this.split && !mobile && isTerm(tab);
+    const visible = showSplit ? this.tabs.filter(isTerm) : [tab];
     const head = h('div.ws-head',
       mobile ? iconBtn('back', 'Back to vault', () => { this.active = null; this.render(); }) : null,
-      mobile ? h('select.input.tab-select', { onchange: (e) => this.selectTab(e.target.value) }, this.tabs.map((t) => h('option', { value: t.id, selected: t.id === tab.id }, `${t.kind === 'sftp' ? 'SFTP · ' : ''}${t.title}`))) : h('div.ws-title', icon(tab.kind === 'sftp' ? 'sftp' : 'terminal', 15), h('span', tab.title), tab.host ? h('span.muted', tab.host.address) : null),
+      mobile ? h('select.input.tab-select', { onchange: (e) => this.selectTab(e.target.value) }, this.tabs.map((t) => h('option', { value: t.id, selected: t.id === tab.id }, `${t.kind === 'sftp' ? 'SFTP · ' : t.kind === 'dash' ? 'Dashboard · ' : ''}${t.title}`))) : h('div.ws-title', icon(tab.kind === 'sftp' ? 'sftp' : tab.kind === 'dash' ? 'gauge' : 'terminal', 15), h('span', tab.title), tab.host ? h('span.muted', tab.host.address) : null),
       h('div.ws-tools', this.sessionTools(tab), mobile && this.tabs.filter((t) => t.kind === 'term').length > 1 ? iconBtn('broadcast', 'Broadcast input', () => { this.broadcast = !this.broadcast; toast(this.broadcast ? 'Broadcast ON' : 'Broadcast off'); this.renderWorkspace(); }, this.broadcast ? 'on' : '') : null,
         mobile ? iconBtn('x', 'Close session', () => this.closeTab(tab.id)) : null),
     );

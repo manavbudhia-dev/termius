@@ -91,7 +91,7 @@ export async function openHostConn(host, { onStatus = () => {} } = {}) {
       }
       if (e.code === 'AUTH_FAILED' && logins < 3) {
         const r = await loginPrompt(cfg, e.message, logins++);
-        if (!r) throw Object.assign(new Error('Login cancelled'), { code: 'CANCELLED' });
+        if (!r) throw Object.assign(new Error('Login cancelled'), { code: 'CANCELLED', cause: e });
         const cur = host.id ? get('hosts', host.id) : null;
         if (r.password) {
           overrides.password = r.password; overrides.privateKey = undefined;

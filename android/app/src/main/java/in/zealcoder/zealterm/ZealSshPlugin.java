@@ -202,6 +202,8 @@ public class ZealSshPlugin extends Plugin {
             case "forwardStop": forwardStop(sarg(a, 0)); return true;
             case "listForwards": return listForwards();
             case "http": return http(a.getJSONObject(0));
+            case "resolveHost": return resolveHost(str(a.getJSONObject(0), "host"));
+            case "probeTcp": { JSONObject o = a.getJSONObject(0); return probeTcp(str(o, "host"), o.optInt("port", 22), o.optInt("timeoutMs", 6000)); }
             case "platform": { JSObject o = new JSObject(); o.put("os", "android"); o.put("kind", "mobile"); o.put("features", new JSArray()); return o; }
             case "secureSet": { JSONObject o = a.getJSONObject(0); secureSet(str(o, "key"), str(o, "value")); return true; }
             case "secureGet": return secureGet(str(a.getJSONObject(0), "key"));
@@ -644,6 +646,33 @@ public class ZealSshPlugin extends Plugin {
     private static void readFully(InputStream in, byte[] b) throws java.io.IOException {
         int off = 0;
         while (off < b.length) { int n = in.read(b, off, b.length - off); if (n < 0) throw new java.io.EOFException(); off += n; }
+    }
+
+    // ---------- connection doctor ----------
+    private JSObject resolveHost(String host) {
+        JSObject r = new JSObject();
+        try {
+            JSArray arr = new JSArray();
+            for (InetAddress ia : InetAddress.getAllByName(host)) arr.put(ia.getHostAddress());
+            r.put("ok", true); r.put("addresses", arr);
+        } catch (Exception e) { r.put("ok", false); r.put("error", "ENOTFOUND"); }
+        return r;
+    }
+
+    private JSObject probeTcp(String host, int port, int timeoutMs) {
+        JSObject r = new JSObject();
+        long t0 = System.currentTimeMillis();
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(host, port), timeoutMs);
+            s.setSoTimeout(1500);
+            String banner = "";
+            try { byte[] b = new byte[200]; int n = s.getInputStream().read(b); if (n > 0) banner = new String(b, 0, n, StandardCharsets.UTF_8).trim(); } catch (Exception ignored) {}
+            r.put("state", "open"); r.put("banner", banner);
+        } catch (java.net.SocketTimeoutException e) { r.put("state", "timeout");
+        } catch (java.net.ConnectException e) { r.put("state", (e.getMessage() != null && e.getMessage().contains("refused")) ? "refused" : "error"); r.put("error", e.getMessage());
+        } catch (Exception e) { r.put("state", "error"); r.put("error", e.getMessage()); }
+        r.put("ms", System.currentTimeMillis() - t0);
+        return r;
     }
 
     // ---------- http (sync server + AI APIs, no CORS on native) ----------
