@@ -33,6 +33,19 @@ EOF
 elif [ -n "${SIGNUP_CODE:-}" ]; then
   sed -i "s/^SIGNUP_CODE=.*/SIGNUP_CODE=$SIGNUP_CODE/" .env
 fi
+# ---------- pick a free host port (8787 may already be used by another app) ----------
+# busy = something accepts connections on it (works without ss/netstat)
+port_busy() { timeout 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" 2>/dev/null; }
+CUR_PORT="$(grep -E '^HOST_PORT=' .env | cut -d= -f2 || true)"
+# our own container holding the port is fine; stop it first so the check sees the real state
+$DOCKER rm -f zealterm-sync >/dev/null 2>&1 || true
+if [ -z "$CUR_PORT" ] || port_busy "$CUR_PORT"; then
+  P=8787; while port_busy "$P"; do P=$((P+1)); done
+  sed -i '/^HOST_PORT=/d' .env; echo "HOST_PORT=$P" >> .env
+  [ -n "$CUR_PORT" ] && [ "$CUR_PORT" != "$P" ] && say "Port $CUR_PORT is busy, using $P instead"
+  CUR_PORT=$P
+fi
+PORT_USED="$CUR_PORT"
 mkdir -p data
 # container runs as uid 1000 (node); make sure it can write its data
 $SUDO chown -R 1000:1000 data 2>/dev/null || true
@@ -41,32 +54,36 @@ $SUDO chown -R 1000:1000 data 2>/dev/null || true
 say "Building and starting the container"
 $COMPOSE up -d --build
 for i in $(seq 1 20); do
-  if curl -fsS http://127.0.0.1:8787/api/health >/dev/null 2>&1; then ok=1; break; fi; sleep 1
+  if curl -fsS http://127.0.0.1:$PORT_USED/api/health >/dev/null 2>&1; then ok=1; break; fi; sleep 1
 done
 [ "${ok:-}" = 1 ] || { $COMPOSE logs --tail 50; echo "Server did not become healthy"; exit 1; }
-say "Sync server is running on 127.0.0.1:8787"
+say "Sync server is running on 127.0.0.1:$PORT_USED"
 
 # ---------- HTTPS (optional, only when DOMAIN is given) ----------
 if [ -n "${DOMAIN:-}" ]; then
   if command -v caddy >/dev/null 2>&1 && [ -f /etc/caddy/Caddyfile ]; then
-    if grep -q "^$DOMAIN" /etc/caddy/Caddyfile; then say "Caddy already has $DOMAIN"; else
+    if grep -q "^$DOMAIN" /etc/caddy/Caddyfile; then say "Caddy already has $DOMAIN: make sure its reverse_proxy uses 127.0.0.1:$PORT_USED"; else
       say "Adding $DOMAIN to Caddy"
       $SUDO cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak.zealterm
-      printf '\n%s {\n    reverse_proxy 127.0.0.1:8787\n}\n' "$DOMAIN" | $SUDO tee -a /etc/caddy/Caddyfile >/dev/null
+      printf '\n%s {\n    reverse_proxy 127.0.0.1:%s\n}\n' "$DOMAIN" "$PORT_USED" | $SUDO tee -a /etc/caddy/Caddyfile >/dev/null
       if $SUDO caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then $SUDO systemctl reload caddy
       else $SUDO cp /etc/caddy/Caddyfile.bak.zealterm /etc/caddy/Caddyfile; echo "Caddy config invalid, reverted"; exit 1; fi
     fi
   elif command -v nginx >/dev/null 2>&1; then
     CONF=/etc/nginx/conf.d/zealterm-sync.conf
     [ -d /etc/nginx/sites-available ] && CONF=/etc/nginx/sites-available/zealterm-sync
-    if [ -f "$CONF" ]; then say "Nginx config already exists ($CONF)"; else
+    if [ -f "$CONF" ]; then
+      say "Nginx config exists ($CONF), pointing it at port $PORT_USED"
+      $SUDO sed -i "s#proxy_pass http://127.0.0.1:[0-9]*;#proxy_pass http://127.0.0.1:$PORT_USED;#" "$CONF"
+      if $SUDO nginx -t >/dev/null 2>&1; then $SUDO systemctl reload nginx; else echo "nginx -t failed, check $CONF"; fi
+    else
       say "Adding $DOMAIN to Nginx"
       $SUDO tee "$CONF" >/dev/null <<EOF
 server {
     listen 80;
     server_name $DOMAIN;
     location / {
-        proxy_pass http://127.0.0.1:8787;
+        proxy_pass http://127.0.0.1:$PORT_USED;
         proxy_http_version 1.1;
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -85,7 +102,7 @@ EOF
       else echo "Install certbot for HTTPS: sudo apt install certbot python3-certbot-nginx && sudo certbot --nginx -d $DOMAIN"; fi
     fi
   else
-    echo "No Caddy or Nginx found. Point a reverse proxy at 127.0.0.1:8787 (see README)."
+    echo "No Caddy or Nginx found. Point a reverse proxy at 127.0.0.1:$PORT_USED (see README)."
   fi
   say "Done: https://$DOMAIN"
 fi
