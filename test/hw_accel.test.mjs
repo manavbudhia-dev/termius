@@ -1,0 +1,13 @@
+import { _electron as electron } from 'playwright-core';
+import fs from 'fs';
+const launch = () => electron.launch({ args: ['.', '--no-sandbox'] });
+let app = await launch();
+const ud = await app.evaluate(({ app }) => app.getPath('userData'));
+const pg = await app.firstWindow();
+console.log('default (linux) hw accel:', await app.evaluate(({ app }) => app.isHardwareAccelerationEnabled()), JSON.stringify((await pg.evaluate(() => window.zealNative.call('getAppConfig'))).result));
+await app.close();
+fs.writeFileSync(ud + '/app-config.json', JSON.stringify({ hardwareAcceleration: false }));
+app = await launch(); await app.firstWindow();
+console.log('with setting off, hw accel:', await app.evaluate(({ app }) => app.isHardwareAccelerationEnabled()));
+await app.close();
+fs.rmSync(ud + '/app-config.json');

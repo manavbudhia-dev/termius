@@ -1,0 +1,10 @@
+import { _electron as electron } from 'playwright-core';
+const app = await electron.launch({ args: ['.', '--no-sandbox'] });
+const pg = await app.firstWindow();
+await pg.waitForSelector('input[placeholder="Master password"]');
+await pg.fill('input[placeholder="Master password"]', 'desktoppass1');
+if (await pg.locator('input[placeholder="Repeat password"]').count()) { await pg.fill('input[placeholder="Repeat password"]', 'desktoppass1'); await pg.click('text=Create vault'); } else await pg.click('text=Unlock');
+await pg.waitForSelector('.nav'); await pg.click('.nav:has-text("Settings")');
+await pg.waitForSelector('text=Use GPU (hardware acceleration)'); await pg.waitForTimeout(500);
+console.log('display section ok; checkbox enabled:', await pg.locator('section:has-text("Display") input[type=checkbox]').isEnabled());
+await app.close();

@@ -7,6 +7,16 @@ const { SshCore } = require('../core/ssh-core');
 const core = new SshCore();
 let win;
 
+// ---- app config (read before the app is ready) ----
+const appConfigFile = () => path.join(app.getPath('userData'), 'app-config.json');
+function readAppConfig() { try { return JSON.parse(fs.readFileSync(appConfigFile(), 'utf8')); } catch { return {}; } }
+const appConfig = readAppConfig();
+// On Windows, GPU compositing can draw the window twice (ghosted/doubled text) when it isn't maximized,
+// especially with two monitors at different scaling. The terminal renders fine without the GPU, so
+// hardware acceleration is off by default there; it can be turned back on in Settings.
+const hwAccel = appConfig.hardwareAcceleration ?? (process.platform !== 'win32');
+if (!hwAccel) app.disableHardwareAcceleration();
+
 const CORE_METHODS = new Set([
   'openConn', 'closeConn', 'shell', 'write', 'resize', 'closeShell', 'exec',
   'sftpRealpath', 'sftpList', 'sftpStat', 'sftpMkdir', 'sftpRmdir', 'sftpUnlink', 'sftpRename', 'sftpChmod',
@@ -43,6 +53,16 @@ const extra = {
     const v = readSecure()[key];
     if (!v || !safeStorage.isEncryptionAvailable()) return null;
     try { return safeStorage.decryptString(Buffer.from(v, 'base64')); } catch { return null; }
+  },
+  async getAppConfig() { return { hardwareAcceleration: hwAccel, platform: process.platform }; },
+  async setAppConfig(patch = {}) {
+    const next = { ...readAppConfig(), ...patch };
+    fs.writeFileSync(appConfigFile(), JSON.stringify(next));
+    if ('hardwareAcceleration' in patch && patch.hardwareAcceleration !== hwAccel) {
+      app.relaunch();
+      setTimeout(() => { if (win && !win.isDestroyed()) win.close(); else app.quit(); }, 300); // close() saves the vault first
+    }
+    return next;
   },
   async openExternal({ url }) { if (/^https?:\/\//.test(url)) await shell.openExternal(url); return true; },
 };

@@ -77,6 +77,7 @@ export function settingsView(app) {
     h('section', h('h3', 'Theme'), swatches),
     h('section', h('h3', 'Terminal'), term.el),
     h('section', h('h3', icon('sparkle', 16), ' AI assistant'), h('p.muted.small', 'Uses your own API key. Ctrl+Shift+I in a terminal turns plain English into a command; Explain reads the selected output.'), aiForm.el),
+    native.kind === 'electron' ? displaySection() : null,
     h('section', h('h3', 'Security'), sec.el, h('div.row.wrap',
       btn('Change master password', async () => {
         const p1 = await promptDlg('New master password', 'Password', '', { type: 'password' }); if (!p1) return;
@@ -89,6 +90,15 @@ export function settingsView(app) {
       btn('Erase this device', async () => { if (await confirmDlg('Erase vault', 'Delete every host, key and setting stored on this device? Synced data stays on your server.', 'Erase', true)) wipeVault(); }, 'danger', 'trash'))),
     h('section', h('h3', 'About'), h('p.muted.small', `ZealTerm 1.0 · ${native.kind} build. SSH, SFTP, port forwarding, snippets, encrypted vault, E2E sync, team vaults, live session sharing and AI — self-hosted.`)),
   );
+}
+
+function displaySection() {
+  const cb = h('input', { type: 'checkbox', disabled: true });
+  native.call('getAppConfig').then((c) => { cb.checked = !!c.hardwareAcceleration; cb.disabled = false; }).catch(() => {});
+  return h('section', h('h3', 'Display'),
+    h('label.field.check', cb, h('span', 'Use GPU (hardware acceleration)'),
+      h('small.muted', 'Turn off if the window looks blurry, doubled or flickers (common on Windows with two monitors). Off by default on Windows. The app restarts to apply.')),
+    btn('Apply & restart', async () => { await native.call('setAppConfig', { hardwareAcceleration: cb.checked }); }, '', 'refresh'));
 }
 
 async function exportBackup() {
