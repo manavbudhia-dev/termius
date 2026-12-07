@@ -22,26 +22,28 @@ def run(p, mobile=False):
     try: pg.wait_for_selector('.sidebar', timeout=20000)
     except Exception:
         pg.screenshot(path=f'{OUT}/{tag}_fail0.png'); print('BODY:', pg.evaluate("document.body.innerText.slice(0,300)"), errors); raise
-    # add a group + host
-    pg.click('button:has-text("Group")')
+    # first host from the welcome screen
+    pg.click('text=Add a server step by step')
+    m = pg.locator('.modal')
+    m.locator('input[placeholder="e.g. My Oracle server (optional)"]').fill('Local test box')
+    m.locator('input[placeholder^="e.g. 152"]').fill('127.0.0.1')
+    m.locator('input[placeholder^="e.g. 152"]').press('End'); m.locator('input[placeholder^="e.g. 152"]').type(':2222')
+    m.locator('details.more summary').click()
+    m.locator('input[placeholder="prod, web"]').fill('lab, test')
+    m.locator('input[placeholder="e.g. ubuntu"]').fill('tester')
+    m.locator('input[type=password]').first.fill('testpass')
+    pg.click('.modal-foot .btn:nth-child(2)')
+    pg.wait_for_selector('.host-card')
+    # a folder (group) from the ⋯ menu
+    pg.click('.view-head button[title^="More"]'); pg.click('.popmenu button:has-text("New folder")')
     pg.fill('.modal input >> nth=0', 'Production')
     pg.click('.modal .btn.primary')
-    pg.click('button:has-text("New host")') if not mobile else pg.click('.view-head .btn.primary')
-    m = pg.locator('.modal')
-    m.locator('input[placeholder="Production web"]').fill('Local test box')
-    m.locator('input[placeholder="server.example.com"]').fill('127.0.0.1')
-    m.locator('input[placeholder^="default"]').fill('2222')
-    m.locator('input[placeholder="prod, web"]').fill('lab, test')
-    m.locator('input[placeholder="root"]').fill('tester')
-    m.locator('input[type=password]').fill('testpass')
-    pg.click('.modal .btn.primary')
-    pg.wait_for_selector('.host-card')
     # second host, for split/broadcast
     pg.click('.view-head .btn.primary')
     m = pg.locator('.modal')
-    m.locator('input[placeholder="Production web"]').fill('Second box'); m.locator('input[placeholder="server.example.com"]').fill('localhost'); m.locator('input[placeholder^="default"]').fill('2222')
-    m.locator('input[placeholder="root"]').fill('tester'); m.locator('input[type=password]').fill('testpass')
-    pg.click('.modal .btn.primary')
+    m.locator('input[placeholder="e.g. My Oracle server (optional)"]').fill('Second box'); m.locator('input[placeholder^="e.g. 152"]').fill('localhost'); m.locator('input[placeholder^="e.g. 152"]').press('End'); m.locator('input[placeholder^="e.g. 152"]').type(':2222')
+    m.locator('input[placeholder="e.g. ubuntu"]').fill('tester'); m.locator('input[type=password]').first.fill('testpass')
+    pg.click('.modal-foot .btn:nth-child(2)')
     time.sleep(0.3)
     pg.screenshot(path=f'{OUT}/{tag}1_hosts.png')
     # connect
@@ -90,9 +92,9 @@ def run(p, mobile=False):
     # back to vault: keychain generate key
     if mobile:
         pg.click('.ws-head button[title="Back to vault"]')
-        pg.click('.sidebar button:has-text("Keychain")')
+        pg.click('.sidebar button:has-text("Keys")')
     else:
-        pg.click('.tab.home'); pg.click('.nav:has-text("Keychain")')
+        pg.click('.tab.home'); pg.click('.nav:has-text("Keys & logins")')
     pg.click('.view-head .btn.primary')
     pg.fill('.modal input >> nth=0', 'laptop key')
     pg.click('.modal .btn.primary')
@@ -100,9 +102,9 @@ def run(p, mobile=False):
     pg.screenshot(path=f'{OUT}/{tag}6_keychain.png')
     # snippets: create + run on host in background
     if mobile:
-        pg.click('.sidebar button:has-text("Snippets")')
+        pg.click('.sidebar button:has-text("Commands")')
     else:
-        pg.click('.nav:has-text("Snippets")')
+        pg.click('.nav:has-text("Saved commands")')
     pg.click('.view-head .btn.primary')
     pg.fill('.modal input >> nth=0', 'Who and where')
     pg.fill('.modal textarea', 'echo "${greeting} from $(hostname)"; whoami')
@@ -131,13 +133,13 @@ def run(p, mobile=False):
         pg.screenshot(path=f'{OUT}/{tag}8_forwards.png')
         pg.click('.nav:has-text("Settings")'); time.sleep(0.3)
         pg.screenshot(path=f'{OUT}/{tag}9_settings.png', full_page=True)
-        pg.click('.nav:has-text("Known hosts")'); time.sleep(0.2)
+        pg.click('.nav:has-text("Trusted servers")'); time.sleep(0.2)
         assert pg.locator('.trow').count() >= 1
         # lock + unlock
         pg.click('.nav:has-text("Lock")')
         pg.fill('input[placeholder="Master password"]', 'supersecret1'); pg.click('text=Unlock')
-        pg.wait_for_selector('.nav:has-text("Hosts")')
-        pg.click('.nav:has-text("Hosts")')
+        pg.wait_for_selector('.nav:has-text("Servers")')
+        pg.click('.nav:has-text("Servers")')
         assert pg.locator('.host-card').count() == 2 or pg.locator('.group-card').count() == 1
     b.close()
 

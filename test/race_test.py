@@ -14,10 +14,12 @@ def new_vault(pg, pw='firstpass1'):
     pg.click('text=Create vault'); pg.wait_for_selector('.nav')
 
 def add_host(pg, label, port='2222'):
-    pg.click('.nav:has-text("Hosts")'); pg.click('.view-head .btn.primary'); m = pg.locator('.modal')
-    m.locator('input[placeholder="Production web"]').fill(label); m.locator('input[placeholder="server.example.com"]').fill('127.0.0.1')
-    m.locator('input[placeholder^="default"]').fill(port); m.locator('input[placeholder="root"]').fill('tester'); m.locator('input[type=password]').fill('testpass')
-    pg.click('.modal .btn.primary')
+    pg.click('.nav:has-text("Servers")'); time.sleep(0.2)
+    pg.click('text=Add a server step by step') if pg.locator('.welcome-card').count() else pg.click('.view-head .btn.primary')
+    m = pg.locator('.modal')
+    m.locator('input[placeholder="e.g. My Oracle server (optional)"]').fill(label); m.locator('input[placeholder^="e.g. 152"]').fill('127.0.0.1')
+    m.locator('input[placeholder^=\"e.g. 152\"]').type(':' + port); m.locator('input[placeholder="e.g. ubuntu"]').fill('tester'); m.locator('input[type=password]').first.fill('testpass')
+    pg.click('.modal-foot .btn:nth-child(2)')
 
 def unlock(pg, pw):
     pg.fill('input[placeholder="Master password"]', pw); pg.click('text=Unlock')
@@ -40,7 +42,7 @@ try:
         pg.click('.nav:has-text("Lock")')
         pg.wait_for_selector('input[placeholder="Master password"]')
         unlock(pg, 'firstpass1'); pg.wait_for_selector('.nav')
-        pg.click('.nav:has-text("Hosts")')
+        pg.click('.nav:has-text("Servers")')
         assert pg.locator('.host-card >> text=Saved before lock').count() == 1, 'edit lost on immediate lock'
         results.append('ok edit made right before Lock is saved')
 
@@ -53,7 +55,7 @@ try:
         pg.click('.nav:has-text("Lock")'); pg.wait_for_selector('input[placeholder="Master password"]')
         unlock(pg, 'firstpass1'); pg.wait_for_selector('text=Wrong password')
         unlock(pg, 'secondpass2'); pg.wait_for_selector('.nav')
-        pg.click('.nav:has-text("Hosts")')
+        pg.click('.nav:has-text("Servers")')
         assert pg.locator('.host-card >> text=After password change').count() == 1
         results.append('ok password change is consistent (old rejected, new opens latest data)')
 
@@ -88,7 +90,7 @@ try:
         # C. auto-lock removes open dialogs that may show secrets
         pg.click('.nav:has-text("Settings")')
         f = pg.locator('label.field:has-text("Auto-lock") input'); f.fill('0.04'); pg.click('.view-head .btn.primary'); time.sleep(0.3)
-        pg.click('.nav:has-text("Keychain")'); pg.click('button:has-text("Import")')
+        pg.click('.nav:has-text("Keys & logins")'); pg.click('button:has-text("Import")')
         pg.fill('.modal textarea >> nth=0', '-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET\n')
         time.sleep(4)
         assert pg.locator('input[placeholder="Master password"]').count() == 1, 'did not auto-lock'

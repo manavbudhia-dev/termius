@@ -1,6 +1,7 @@
 import { h, icon, btn, iconBtn, modal, form, toast, confirmDlg, promptDlg } from './dom.js';
 import { store, list, get, put, remove, hostTitle, groupChain, effectiveHost } from '../vault.js';
 import { native } from '../transport.js';
+import { publicFromPrivate } from '../keygen.js';
 
 const COLORS = ['', '#5eead4', '#7aa2f7', '#bb9af7', '#f7768e', '#e0af68', '#9ece6a', '#ff9e64'];
 let currentGroup = null, query = '', tagFilter = null;
@@ -12,37 +13,132 @@ const keyOptions = () => [{ value: '', label: '— none —' }, ...list('keys').
 const hostOptions = (exclude) => [{ value: '', label: '— direct —' }, ...list('hosts').filter((x) => x.id !== exclude).map((x) => ({ value: x.id, label: hostTitle(x) }))];
 const snippetOptions = () => [{ value: '', label: '— none —' }, ...list('snippets').map((s) => ({ value: s.id, label: s.name }))];
 
+let appRef = null;
+
+/** "ubuntu@1.2.3.4:2222" -> { username, address, port } */
+export function parseAddress(text) {
+  let t = (text || '').trim().replace(/^ssh\s+/i, '');
+  let username = '', port = '';
+  const pm = t.match(/(?:^|\s)-p\s*(\d+)/); if (pm) { port = pm[1]; t = t.replace(pm[0], ' ').trim(); }
+  if (t.includes('@')) { username = t.slice(0, t.lastIndexOf('@')); t = t.slice(t.lastIndexOf('@') + 1); }
+  const m = t.match(/^\[?([^\]]+?)\]?:(\d+)$/); // host:port (not bare IPv6)
+  if (m && !(t.split(':').length > 2 && !t.startsWith('['))) { t = m[1]; port = m[2]; }
+  return { username: username.trim(), address: t.trim(), port };
+}
+
+/** Simple "Add server" form: address, username, password or key. Everything else sits under "More options". */
 export async function editHost(host = {}, defaults = {}) {
   host = { port: '', protocol: 'ssh', groupId: currentGroup || '', ...defaults, ...host };
-  const f = form([
-    { type: 'section', label: 'Address' },
-    { key: 'label', label: 'Label', placeholder: 'Production web' },
-    { key: 'address', label: 'Hostname or IP', placeholder: 'server.example.com' },
-    { key: 'port', label: 'Port', type: 'number', placeholder: 'default (22 / 23)' },
+  const existingKey = get('keys', host.keyId);
+  let method = host.keyId || (!host.password && host.identityId) ? 'key' : 'password';
+
+  const addr = h('input.input.big', { placeholder: 'e.g. 152.67.10.20 or ubuntu@myserver.com', value: host.address ? `${host.address}${host.port && host.port != 22 ? ':' + host.port : ''}` : '', autocomplete: 'off', autocapitalize: 'off', spellcheck: false });
+  const user = h('input.input', { placeholder: 'e.g. ubuntu', value: host.username || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: false });
+  const pass = h('input.input', { type: 'password', placeholder: 'Server password', value: host.password || '', autocomplete: 'new-password' });
+  const showPw = h('button.link-btn', { type: 'button', onclick: () => { pass.type = pass.type === 'password' ? 'text' : 'password'; showPw.textContent = pass.type === 'password' ? 'Show' : 'Hide'; } }, 'Show');
+  const name = h('input.input', { placeholder: 'e.g. My Oracle server (optional)', value: host.label || '' });
+  addr.addEventListener('input', () => { const p = parseAddress(addr.value); if (p.username && !user.value) user.value = p.username; });
+  addr.addEventListener('blur', () => { const p = parseAddress(addr.value); if (p.username) { user.value = p.username; addr.value = p.address + (p.port ? ':' + p.port : ''); } });
+
+  // key picker: existing key, or paste / choose a file (saved to Keys automatically)
+  const keys = list('keys');
+  const keySel = h('select.input', h('option', { value: '' }, keys.length ? 'Choose a saved key…' : 'No saved keys yet'),
+    keys.map((k) => h('option', { value: k.id, selected: k.id === host.keyId }, k.label)), h('option', { value: '__new' }, '+ Paste or upload a key file'));
+  const keyText = h('textarea.input.mono', { rows: 5, placeholder: 'Paste your private key here (starts with -----BEGIN)' });
+  const keyFile = h('input', { type: 'file', style: { display: 'none' }, onchange: async () => { const f = keyFile.files[0]; if (f) keyText.value = await f.text(); } });
+  const passphrase = h('input.input', { type: 'password', placeholder: 'Key passphrase (only if your key has one)' });
+  const newKeyBox = h('div.newkey', keyText, h('div.row', h('button.btn', { type: 'button', onclick: () => keyFile.click() }, icon('upload', 16), h('span', 'Choose key file…')), keyFile), passphrase);
+  const syncKeyBox = () => { newKeyBox.style.display = (keySel.value === '__new' || (!keys.length)) ? '' : 'none'; };
+  keySel.addEventListener('change', syncKeyBox); setTimeout(syncKeyBox);
+  if (!keys.length) keySel.style.display = 'none';
+
+  const pwBlock = h('div.auth-block', h('label.field', h('span', 'Password'), h('div.pw-row', pass, showPw)));
+  const keyBlock = h('div.auth-block', h('label.field', h('span', 'SSH key'), keySel), newKeyBox,
+    h('small.muted', 'Oracle, AWS and most cloud servers use a key file (.key or .pem) instead of a password.'));
+  const seg = h('div.seg.full');
+  const setMethod = (m) => {
+    method = m;
+    seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.m === m));
+    pwBlock.style.display = m === 'password' ? '' : 'none'; keyBlock.style.display = m === 'key' ? '' : 'none';
+  };
+  seg.append(h('button', { type: 'button', 'data-m': 'password', onclick: () => setMethod('password') }, 'Password'), h('button', { type: 'button', 'data-m': 'key', onclick: () => setMethod('key') }, 'SSH key'));
+  setTimeout(() => setMethod(method));
+
+  // advanced, collapsed
+  const adv = form([
     { key: 'protocol', label: 'Protocol', type: 'select', options: [{ value: 'ssh', label: 'SSH' }, ...(native.kind === 'electron' || native.kind === 'web' ? [{ value: 'telnet', label: 'Telnet' }] : [])] },
-    { key: 'groupId', label: 'Group', type: 'select', options: () => groupOptions() },
+    { key: 'groupId', label: 'Folder (group)', type: 'select', options: () => groupOptions() },
     { key: 'tags', label: 'Tags', type: 'tags', placeholder: 'prod, web' },
     { key: 'color', label: 'Color', type: 'select', options: COLORS.map((c, i) => ({ value: c, label: ['None', 'Teal', 'Blue', 'Purple', 'Red', 'Amber', 'Green', 'Orange'][i] })) },
-    { type: 'section', label: 'Credentials' },
-    { key: 'identityId', label: 'Identity', type: 'select', options: identityOptions, hint: 'Reusable username + password/key. Fields below override it.' },
-    { key: 'username', label: 'Username', placeholder: 'root' },
-    { key: 'password', label: 'Password', type: 'password' },
-    { key: 'keyId', label: 'SSH key', type: 'select', options: keyOptions },
-    { key: 'agentForward', label: 'Agent forwarding', type: 'checkbox', hint: 'Desktop: uses your local ssh-agent / Pageant' },
-    { key: 'useAgent', label: 'Authenticate with local ssh-agent', type: 'checkbox' },
-    { type: 'section', label: 'Advanced' },
-    { key: 'jumpId', label: 'Jump host (proxy)', type: 'select', options: () => hostOptions(host.id), hint: 'Chains automatically if the jump host has its own jump host' },
-    { key: 'startupSnippetId', label: 'Startup snippet', type: 'select', options: snippetOptions },
+    { key: 'identityId', label: 'Saved login (identity)', type: 'select', options: identityOptions, hint: 'Reuse one username + password/key across many servers.' },
+    { key: 'jumpId', label: 'Connect through another server (jump host)', type: 'select', options: () => hostOptions(host.id) },
+    { key: 'startupSnippetId', label: 'Run a snippet after login', type: 'select', options: snippetOptions },
+    { key: 'agentForward', label: 'Agent forwarding', type: 'checkbox', hint: 'Desktop only: uses your local ssh-agent / Pageant' },
+    { key: 'useAgent', label: 'Log in with local ssh-agent', type: 'checkbox' },
     { key: 'env', label: 'Environment variables', type: 'textarea', rows: 2, mono: true, placeholder: 'LANG=en_US.UTF-8' },
-    { key: 'teamId', label: 'Vault', type: 'select', options: vaultOptions, show: () => Object.keys(store.teams).length > 0 },
   ], host);
-  const r = await modal(host.id ? 'Edit host' : 'New host', f.el, [
+  const hasTeams = Object.keys(store.teams).length > 0;
+  const teamSel = h('select.input', vaultOptions().map((o) => h('option', { value: o.value, selected: o.value === (host.teamId || '') }, o.value ? o.label.replace('Team: ', 'Shared with team: ') : 'Only me (personal)')));
+  const more = h('details.more', { open: !!(host.jumpId || host.identityId || host.startupSnippetId || host.env || (host.tags || []).length) },
+    h('summary', 'More options'), adv.el);
+
+  const body = h('div.simple-host',
+    h('label.field', h('span', 'Server address'), addr, h('small.muted', 'IP address or domain. You can also paste a full ssh command like ubuntu@1.2.3.4')),
+    h('label.field', h('span', 'Username'), user, h('small.muted', 'Usually ubuntu (Oracle Ubuntu), opc (Oracle Linux), root, or ec2-user (AWS)')),
+    h('div.field', h('span.flabel', 'How do you log in?'), seg),
+    pwBlock, keyBlock,
+    h('label.field', h('span', 'Name'), name),
+    hasTeams ? h('label.field', h('span', 'Who can use it?'), teamSel) : null,
+    more,
+  );
+
+  const collect = async () => {
+    const p = parseAddress(addr.value);
+    if (!p.address) { toast('Enter the server address', 'error'); addr.focus(); return false; }
+    const username = user.value.trim() || p.username;
+    if (!username && !adv.read().identityId) { toast('Enter the username (e.g. ubuntu)', 'error'); user.focus(); return false; }
+    const v = { ...adv.read(), teamId: hasTeams ? teamSel.value : (host.teamId || ''), label: name.value.trim(), address: p.address, port: p.port ? Number(p.port) : (host.port || ''), username };
+    if (method === 'password') { v.password = pass.value; v.keyId = ''; }
+    else {
+      v.password = '';
+      if (keySel.value && keySel.value !== '__new') v.keyId = keySel.value;
+      else if (keyText.value.trim()) {
+        const pk = keyText.value.trim() + '\n';
+        if (/PuTTY-User-Key-File/.test(pk)) { toast('This is a PuTTY .ppk key. In PuTTYgen choose Conversions → Export OpenSSH key, then use that file.', 'error', 7000); return false; }
+        if (!/BEGIN [A-Z ]*PRIVATE KEY/.test(pk)) { toast('That does not look like a private key (it should start with -----BEGIN)', 'error'); return false; }
+        const pub = await publicFromPrivate(pk).catch(() => null);
+        const k = put('keys', { label: `${v.label || p.address} key`, privateKey: pk, passphrase: passphrase.value || '', publicKey: pub?.publicKey || '', fingerprint: pub?.fingerprint || '', type: pub?.type || 'openssh', created: Date.now() }, v.teamId || '');
+        v.keyId = k.id;
+      } else if (existingKey) v.keyId = existingKey.id;
+      else if (!v.identityId && !v.useAgent) { toast('Choose or paste your SSH key', 'error'); return false; }
+    }
+    return v;
+  };
+
+  const r = await modal(host.id ? 'Edit server' : 'Add a server', body, [
     { label: 'Cancel', value: null },
-    { label: 'Save', cls: 'primary', onClick: () => { const v = f.read(); if (!v.address) { toast('Hostname is required', 'error'); return false; } return v; } },
-  ]);
+    { label: 'Save', onClick: async () => { const v = await collect(); return v ? { v, connect: false } : false; } },
+    { label: host.id ? 'Save' : 'Save & connect', cls: 'primary', onClick: async () => { const v = await collect(); return v ? { v, connect: !host.id } : false; } },
+  ].filter((x, i, arr) => !(host.id && i === 1)));
   if (!r) return null;
-  if (r.teamId && r.teamId !== host.teamId) await shareDeps(r, r.teamId);
-  return put('hosts', r, r.teamId || '');
+  const v = { ...host, ...r.v };
+  if (v.teamId && v.teamId !== host.teamId) await shareDeps(v, v.teamId);
+  const saved = put('hosts', v, v.teamId || '');
+  if (r.connect && appRef) appRef.openTerminal(saved);
+  return saved;
+}
+
+/** One-line connect: "ubuntu@1.2.3.4" -> opens a terminal (asks for the password if needed). */
+async function quickConnect(app, text, save) {
+  const p = parseAddress(text);
+  if (!p.address) return toast('Type a server like ubuntu@1.2.3.4', 'error');
+  if (!p.username) {
+    const u = await promptDlg('Username', `Which user should log in to ${p.address}?`, 'ubuntu');
+    if (!u) return; p.username = u.trim();
+  }
+  const host = { label: '', address: p.address, port: p.port ? Number(p.port) : '', username: p.username };
+  const target = save ? put('hosts', host) : { ...host, id: 'quick-' + Date.now() };
+  app.openTerminal(target);
 }
 
 /** When a host moves into a team, offer to move the identity/key it depends on too. */
@@ -94,7 +190,17 @@ export async function importSshConfig() {
   toast(`Imported ${entries.length} host(s)`);
 }
 
+function quickBar(app, big = false) {
+  const inp = h('input.input' + (big ? '.big' : ''), { placeholder: 'ubuntu@152.67.10.20', autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
+    onkeydown: (e) => { if (e.key === 'Enter') quickConnect(app, inp.value, save.checked); } });
+  const save = h('input', { type: 'checkbox', checked: true });
+  return h('div.quick' + (big ? '.big' : ''),
+    h('div.quick-row', icon('bolt', 18), inp, btn('Connect', () => quickConnect(app, inp.value, save.checked), 'primary')),
+    h('label.quick-save', save, h('span', 'Save to my servers')));
+}
+
 export function hostsView(app) {
+  appRef = app;
   const groups = list('groups');
   const allHosts = list('hosts');
   const tags = [...new Set(allHosts.flatMap((x) => x.tags || []))].sort();
@@ -108,7 +214,7 @@ export function hostsView(app) {
   const subGroups = searching ? [] : groups.filter((g) => (g.parentId || null) === currentGroup && (!g.parentId || get('groups', g.parentId) || currentGroup === null)).sort((a, b) => a.name.localeCompare(b.name));
 
   const search = h('input.input.search', { placeholder: 'Search hosts, tags, addresses…', value: query, oninput: (e) => { query = e.target.value; app.render(); setTimeout(() => { const s = document.querySelector('.search'); s && (s.focus(), s.setSelectionRange(s.value.length, s.value.length)); }); } });
-  const crumbs = h('div.crumbs', h('a', { onclick: () => { currentGroup = null; app.render(); } }, 'All hosts'),
+  const crumbs = h('div.crumbs', h('a', { onclick: () => { currentGroup = null; app.render(); } }, 'All servers'),
     ...groupChain(currentGroup).flatMap((g) => [icon('chevron', 14), h('a', { onclick: () => { currentGroup = g.id; app.render(); } }, g.name)]));
 
   const groupCard = (g) => {
@@ -132,14 +238,32 @@ export function hostsView(app) {
         iconBtn('more', 'More', (ev) => { ev.stopPropagation(); hostMenu(app, x, ev.currentTarget); })));
   };
 
+  if (!allHosts.length && !groups.length) {
+    return h('div.view.welcome',
+      h('div.welcome-card',
+        h('div.logo.big', icon('terminal', 30)),
+        h('h2', 'Connect to your first server'),
+        h('p.muted', 'Type your server like ubuntu@your-server-ip and press Enter. You will be asked for the password.'),
+        quickBar(app, true),
+        h('div.or', h('span', 'or')),
+        btn('Add a server step by step', () => editHost(), 'big', 'plus'),
+        h('div.steps',
+          h('div', h('b', '1'), h('span', 'Enter the server address and username')),
+          h('div', h('b', '2'), h('span', 'Pick Password or SSH key')),
+          h('div', h('b', '3'), h('span', 'Click Save & connect'))),
+        h('button.link', { onclick: importSshConfig }, 'Already use SSH on this PC? Import from ~/.ssh/config')));
+  }
+
   return h('div.view',
-    h('div.view-head', h('h2', 'Hosts'), h('div.row',
-      btn('Group', () => editGroup(), '', 'folder'), btn('Import', importSshConfig, 'hide-sm', 'download'), btn('New host', () => editHost(), 'primary', 'plus'))),
-    search,
+    h('div.view-head', h('h2', 'Servers'), h('div.row',
+      iconBtn('more', 'More: new folder, import', (e) => app.popMenu(e.currentTarget, [['New folder', () => editGroup()], ['Import from ~/.ssh/config', importSshConfig]])),
+      btn('Add server', () => editHost(), 'primary', 'plus'))),
+    quickBar(app),
+    allHosts.length > 6 ? search : null,
     tags.length ? h('div.tag-filter', tags.map((t) => h('button.tag' + (tagFilter === t ? '.on' : ''), { onclick: () => { tagFilter = tagFilter === t ? null : t; app.render(); } }, t))) : null,
     searching ? null : crumbs,
     h('div.cards', subGroups.map(groupCard), hosts.map(hostCard)),
-    !hosts.length && !subGroups.length ? h('div.empty', allHosts.length ? 'No matching hosts' : h('div', h('p', 'No hosts yet.'), btn('Add your first host', () => editHost(), 'primary', 'plus'))) : null,
+    !hosts.length && !subGroups.length ? h('div.empty', allHosts.length ? 'No matching servers' : h('div', h('p', 'This folder is empty.'), btn('Add server', () => editHost(), 'primary', 'plus'))) : null,
   );
 }
 

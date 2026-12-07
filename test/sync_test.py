@@ -14,13 +14,15 @@ def new_device(b, mobile=False):
     pg.on('pageerror', lambda e: errors.append(str(e)))
     pg.goto(URL)
     pg.fill('input[placeholder="Master password"]', 'localpass1'); pg.fill('input[placeholder="Repeat password"]', 'localpass1')
-    pg.click('text=Create vault'); pg.wait_for_selector('text=Hosts')
+    pg.click('text=Create vault'); pg.wait_for_selector('.sidebar')
     return pg
 
 def goto(pg, label):
     if pg.locator('.nav').count(): pg.click(f'.nav:has-text("{label}")')
     else:
-        pg.click('.sidebar button:has-text("More")'); pg.click(f'.popmenu button:has-text("{label}")')
+        short = {'Sync & Teams': 'Sync', 'Servers': 'Servers'}.get(label)
+        if short: pg.click(f'.sidebar button:has-text("{short}")')
+        else: pg.click('.sidebar button:has-text("More")'); pg.click(f'.popmenu button:has-text("{label}")')
 
 def account(pg, email, create):
     goto(pg, 'Sync & Teams')
@@ -31,29 +33,30 @@ def account(pg, email, create):
     pg.wait_for_selector('.sync-ok', timeout=30000)
 
 def add_host(pg, label, addr):
-    pg.click('.view-head .btn.primary'); m = pg.locator('.modal')
-    m.locator('input[placeholder="Production web"]').fill(label); m.locator('input[placeholder="server.example.com"]').fill(addr); m.locator('input[placeholder^="default"]').fill('2222')
-    m.locator('input[placeholder="root"]').fill('tester'); m.locator('input[type=password]').fill('testpass')
-    pg.click('.modal .btn.primary')
+    pg.click('text=Add a server step by step') if pg.locator('.welcome-card').count() else pg.click('.view-head .btn.primary')
+    m = pg.locator('.modal')
+    m.locator('input[placeholder="e.g. My Oracle server (optional)"]').fill(label); m.locator('input[placeholder^="e.g. 152"]').fill(addr); m.locator('input[placeholder^="e.g. 152"]').press('End'); m.locator('input[placeholder^="e.g. 152"]').type(':2222')
+    m.locator('input[placeholder="e.g. ubuntu"]').fill('tester'); m.locator('input[type=password]').first.fill('testpass')
+    pg.click('.modal-foot .btn:nth-child(2)')
 
 with sync_playwright() as p:
     b = p.chromium.launch()
     alice_email, bob_email = f'alice{stamp}@x.io', f'bob{stamp}@x.io'
     pc = new_device(b)
     account(pc, alice_email, True)
-    goto(pc, 'Hosts'); add_host(pc, 'Synced server', '127.0.0.1')
+    goto(pc, 'Servers'); add_host(pc, 'Synced server', '127.0.0.1')
     time.sleep(3.5)  # debounce + push
     print('PC dot:', pc.evaluate("document.querySelector('.sync-dot')?.className"), pc.evaluate("document.querySelectorAll('.host-card').length"))
     # alice's phone
     phone = new_device(b, mobile=True)
     account(phone, alice_email, False)
-    phone.click('.sidebar button:has-text("Hosts")')
+    phone.click('.sidebar button:has-text("Servers")')
     phone.wait_for_selector('.host-card >> text=Synced server', timeout=10000)
     print('OK personal sync PC -> phone')
     # edit on phone, see on PC
-    phone.click('.host-card button[title="Edit"]'); phone.locator('.modal input').nth(0).fill('Synced server (edited on phone)'); phone.click('.modal .btn.primary')
+    phone.click('.host-card button[title="Edit"]'); phone.locator('.modal input[placeholder="e.g. My Oracle server (optional)"]').fill('Synced server (edited on phone)'); phone.click('.modal .btn.primary')
     time.sleep(3.5)
-    goto(pc, 'Sync & Teams'); pc.click('button:has-text("Sync now")'); time.sleep(1.5); goto(pc, 'Hosts')
+    goto(pc, 'Sync & Teams'); pc.click('button:has-text("Sync now")'); time.sleep(1.5); goto(pc, 'Servers')
     pc.wait_for_selector('text=edited on phone', timeout=10000)
     print('OK personal sync phone -> PC')
 
@@ -72,19 +75,22 @@ with sync_playwright() as p:
     pc.wait_for_selector('.member >> text=' + bob_email, timeout=15000)
     print('OK team created, bob added (fingerprints match)')
     # move host into team vault
-    goto(pc, 'Hosts'); pc.click('.host-card button[title="Edit"]')
-    pc.locator('.modal select').last.select_option(label='Team: Ops')
+    goto(pc, 'Servers'); pc.click('.host-card button[title="Edit"]')
+    pc.locator('.modal label.field:has-text("Who can use it") select').select_option(label='Shared with team: Ops')
     pc.click('.modal .btn.primary'); time.sleep(3.5)
     goto(bob, 'Sync & Teams'); bob.click('button:has-text("Sync now")'); time.sleep(2)
     print('BOB STATUS:', bob.inner_text('.view section').replace('\n',' | ')[:400], bob.locator('.team-card').count())
-    goto(bob, 'Hosts')
+    goto(bob, 'Servers')
     bob.wait_for_selector('.host-card >> text=edited on phone', timeout=10000)
     assert bob.locator('.host-card .badge').inner_text().lower() == 'ops'
     print('OK bob sees team host')
     bob.screenshot(path=f'{OUT}/s1_bob_team_host.png')
 
     # live session share: alice shares, bob joins
-    goto(pc, 'Hosts'); pc.click('.host-card'); pc.wait_for_selector('text=Trust & connect'); pc.click('text=Trust & connect')
+    goto(pc, 'Servers'); pc.click('.host-card')
+    try: pc.wait_for_selector('text=Trust & connect', timeout=10000)
+    except Exception: pc.screenshot(path=f'{OUT}/s_fail.png'); raise
+    pc.click('text=Trust & connect')
     time.sleep(2)
     pc.click('.ws-tools button[title="Share session live"]')
     pc.locator('.modal input[type=checkbox]').check()
@@ -111,9 +117,9 @@ with sync_playwright() as p:
     time.sleep(3)
     bob.click('.tab.home'); goto(bob, 'Sync & Teams'); bob.click('button:has-text("Sync now")'); time.sleep(2)
     assert bob.locator('.team-card').count() == 0
-    goto(bob, 'Hosts'); assert bob.locator('text=edited on phone').count() == 0
+    goto(bob, 'Servers'); assert bob.locator('text=edited on phone').count() == 0
     # alice still has team data after rotation
-    pc.click('button:has-text("Sync now")'); time.sleep(2); goto(pc, 'Hosts')
+    pc.click('button:has-text("Sync now")'); time.sleep(2); goto(pc, 'Servers')
     assert pc.locator('.host-card >> text=edited on phone').count() == 1
     print('OK member removal + key rotation')
     b.close()

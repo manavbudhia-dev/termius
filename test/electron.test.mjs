@@ -10,13 +10,13 @@ await pg.fill('input[placeholder="Master password"]', 'desktoppass1');
 if (first) { await pg.fill('input[placeholder="Repeat password"]', 'desktoppass1'); await pg.click('text=Create vault'); } else await pg.click('text=Unlock');
 await pg.waitForSelector('.nav');
 console.log('platform kind:', await pg.evaluate(() => document.documentElement.dataset.platform));
-await pg.click('.view-head .btn.primary');
+if (await pg.locator('.welcome-card').count()) await pg.click('text=Add a server step by step'); else await pg.click('.view-head .btn.primary');
 const m = pg.locator('.modal');
-await m.locator('input[placeholder="Production web"]').fill('Electron test ' + Date.now()); await m.locator('input[placeholder="server.example.com"]').fill('127.0.0.1'); await m.locator('input[placeholder^="default"]').fill('2222');
-await m.locator('input[placeholder="root"]').fill('tester'); await m.locator('input[type=password]').fill('testpass');
+await m.locator('input[placeholder="e.g. My Oracle server (optional)"]').fill('Electron test ' + Date.now()); await m.locator('input[placeholder^="e.g. 152"]').fill('127.0.0.1'); await m.locator('input[placeholder^="e.g. 152"]').type(':2222');
+await m.locator('input[placeholder="e.g. ubuntu"]').fill('tester'); await m.locator('input[type=password]').first().fill('testpass');
 // telnet option exists on desktop
 assert((await m.locator('option[value=telnet]').count()) === 1);
-await pg.click('.modal .btn.primary', { force: true });
+await pg.click('.modal-foot .btn:nth-child(2)', { force: true });
 await pg.locator('.host-card', { hasText: 'Electron test' }).last().click();
 await pg.waitForTimeout(1500);
 if (await pg.locator('text=Trust & connect').count()) await pg.click('text=Trust & connect', { force: true });

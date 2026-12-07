@@ -13,11 +13,11 @@ import { syncNow, syncState } from './sync.js';
 import { toastErr } from './connect.js';
 
 const NAV = [
-  ['hosts', 'Hosts', 'server', hostsView], ['keychain', 'Keychain', 'key', keychainView], ['forwards', 'Port forwarding', 'plug', forwardsView],
-  ['snippets', 'Snippets', 'code', snippetsView], ['known', 'Known hosts', 'shield', knownHostsView], ['logs', 'Logs', 'log', logsView],
+  ['hosts', 'Servers', 'server', hostsView], ['keychain', 'Keys & logins', 'key', keychainView], ['snippets', 'Saved commands', 'code', snippetsView],
   ['teams', 'Sync & Teams', 'users', teamsView], ['settings', 'Settings', 'gear', settingsView],
+  ['forwards', 'Port forwarding', 'plug', forwardsView], ['known', 'Trusted servers', 'shield', knownHostsView], ['logs', 'Session logs', 'log', logsView],
 ];
-const MOBILE_NAV = ['hosts', 'keychain', 'snippets', 'forwards', 'more'];
+const MOBILE_NAV = ['hosts', 'keychain', 'snippets', 'teams', 'more'];
 
 const app = {
   view: 'hosts', tabs: [], active: null /* tab id or null = vault */, split: false, broadcast: false,
@@ -134,16 +134,19 @@ const app = {
     const syncDot = store.account?.token ? h('span.sync-dot.' + syncState.status, { title: `Sync: ${syncState.status}` }) : null;
     if (mobile) {
       const items = MOBILE_NAV.map((id) => {
-        if (id === 'more') return h('button' + (['known', 'logs', 'teams', 'settings'].includes(this.view) && !this.active ? '.on' : ''), { onclick: (e) => this.popMenu(e.currentTarget, NAV.slice(4).map(([vid, label]) => [label, () => { this.active = null; this.view = vid; this.render(); }]).concat([['Lock vault', () => lockVault()]])) }, icon('menu'), h('span', 'More'));
+        if (id === 'more') return h('button' + (['known', 'logs', 'forwards', 'settings'].includes(this.view) && !this.active ? '.on' : ''), { onclick: (e) => this.popMenu(e.currentTarget, NAV.filter((n) => !MOBILE_NAV.includes(n[0])).map(([vid, label]) => [label, () => { this.active = null; this.view = vid; this.render(); }]).concat([['Lock vault', () => lockVault()]])) }, icon('menu'), h('span', 'More'));
         const [vid, label, ico] = NAV.find((n) => n[0] === id);
-        return h('button' + (this.view === vid && !this.active ? '.on' : ''), { onclick: () => { this.active = null; this.view = vid; this.render(); } }, icon(ico), h('span', label.split(' ')[0]));
+        return h('button' + (this.view === vid && !this.active ? '.on' : ''), { onclick: () => { this.active = null; this.view = vid; this.render(); } }, icon(ico), h('span', { hosts: 'Servers', keychain: 'Keys', snippets: 'Commands', teams: 'Sync' }[vid] || label));
       });
       this.navEl.replaceChildren(...items);
       return;
     }
+    const navBtn = ([vid, label, ico]) => h('button.nav' + (this.view === vid && !this.active ? '.on' : ''), { onclick: () => { this.active = null; this.view = vid; this.render(); } }, icon(ico), h('span', label));
     this.navEl.replaceChildren(
       h('div.brand', h('div.logo', icon('terminal', 20)), h('b', 'ZealTerm'), syncDot),
-      ...NAV.map(([vid, label, ico]) => h('button.nav' + (this.view === vid && !this.active ? '.on' : ''), { onclick: () => { this.active = null; this.view = vid; this.render(); } }, icon(ico), h('span', label))),
+      ...NAV.slice(0, 5).map(navBtn),
+      h('div.nav-head', 'Advanced'),
+      ...NAV.slice(5).map(navBtn),
       h('div.spacer'),
       h('button.nav', { onclick: () => lockVault() }, icon('lock'), h('span', 'Lock')),
     );
