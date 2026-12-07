@@ -10,7 +10,7 @@ const ITER = 310000;
 export const DEFAULT_SETTINGS = {
   theme: 'zeal-dark', fontSize: 14, fontFamily: 'JetBrains Mono, Menlo, Consolas, monospace', cursorStyle: 'block', cursorBlink: true,
   scrollback: 10000, copyOnSelect: false, bell: false, recordSessions: true, autoLockMin: 15,
-  keepalive: 15, autocomplete: true, aiAutocomplete: false,
+  keepalive: 15, autocomplete: true, aiAutocomplete: false, dangerGuard: true,
   ai: { provider: 'anthropic', apiKey: '', model: 'claude-sonnet-5-5', baseUrl: 'https://api.openai.com/v1' },
 };
 

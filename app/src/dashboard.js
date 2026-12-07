@@ -1,8 +1,8 @@
 // Server dashboard: health, Docker containers with one-tap actions, and a map of which app uses which port.
 import { native } from './transport.js';
-import { hostTitle } from './vault.js';
+import { hostTitle, get, put } from './vault.js';
 import { openHostConn, errText } from './connect.js';
-import { h, icon, btn, iconBtn, toast, modal, confirmDlg, fmtBytes } from './ui/dom.js';
+import { h, icon, btn, iconBtn, toast, modal, confirmDlg, promptDlg, fmtBytes } from './ui/dom.js';
 import { showDoctor } from './doctor.js';
 import { FixPanel } from './fixer.js';
 import * as ai from './ai.js';
@@ -163,6 +163,7 @@ export class DashboardSession {
         gauge('Memory', memPct, `${fmtBytes(d.mem.total - d.mem.avail)} of ${fmtBytes(d.mem.total)}`),
         gauge('Disk /', diskPct, root ? `${fmtBytes(root.avail)} free of ${fmtBytes(root.size)}` : ''),
         h('div.gauge.info', h('div.gauge-top', h('span', 'Server')), h('b.server-name', d.hostname || ''), h('div.muted.small', `${d.osName || ''} · ${d.uptime || ''}`))),
+      this.renderProjects(d),
       this.renderContainers(d, running, stopped),
       this.renderPorts(d),
       h('details.dash-sec', h('summary', 'Top processes'), h('div.table.compact', d.top.map((p) => h('div.trow.proc', h('code', p.comm), h('span.muted', `pid ${p.pid}`), h('span', `${p.cpu}% CPU`), h('span', `${p.mem}% RAM`))))),
@@ -191,6 +192,46 @@ export class DashboardSession {
     return h('section.dash-sec', head, h('div.ctr-list', rows));
   }
 
+  // ---------- one-tap deploy ----------
+  projectDir(p) { const f = (p.ConfigFiles || '').split(',')[0]; return f ? f.replace(/\/[^/]+$/, '') : ''; }
+  deployCommand(p) {
+    const saved = get('hosts', this.host.id)?.deploy?.[p.Name];
+    if (saved) return saved;
+    const dir = this.projectDir(p), D = this.dockerCmd();
+    return `cd ${q(dir)} && { [ -d .git ] && git pull --ff-only || true; } && ${D} compose up -d --build`;
+  }
+  renderProjects(d) {
+    if (!d.compose?.length) return null;
+    return h('section.dash-sec', h('div.dash-sec-head', h('h3', icon('rocket', 16), ' Projects'), h('span.muted.small', 'Deploy = get the latest code from Git and rebuild')),
+      h('div.ctr-list', d.compose.map((p) => {
+        const up = /running/.test(p.Status || '');
+        return h('div.ctr',
+          h('span.dot.' + (up ? 'good' : 'bad')),
+          h('div.ctr-main', h('b', p.Name), h('div.muted.small.mono', this.projectDir(p))),
+          h('div.small.muted', p.Status),
+          h('div.ctr-actions',
+            btn('Deploy', () => this.deploy(p), 'primary small', 'rocket'),
+            iconBtn('refresh', 'Restart all containers', () => this.runInTerminal(`cd ${q(this.projectDir(p))} && ${this.dockerCmd()} compose restart`)),
+            iconBtn('log', 'Logs', () => this.showLogs({ name: p.Name, compose: this.projectDir(p) })),
+            iconBtn('edit', 'Change deploy command', () => this.editDeploy(p))));
+      })));
+  }
+  async deploy(p) {
+    const cmd = this.deployCommand(p);
+    const ok = await modal(`Deploy ${p.Name}`, h('div', h('p.muted', 'This runs in a new terminal tab so you can watch it:'), h('code.danger-cmd', cmd)),
+      [{ label: 'Cancel', value: false }, { label: 'Deploy', value: true, cls: 'primary' }]);
+    if (ok) this.runInTerminal(cmd);
+  }
+  async editDeploy(p) {
+    const host = get('hosts', this.host.id);
+    if (!host) return toast('Save this server first to customise deploy commands', 'error');
+    const cmd = await promptDlg(`Deploy command for ${p.Name}`, 'Command (runs in a terminal)', this.deployCommand(p));
+    if (cmd == null) return;
+    put('hosts', { ...host, deploy: { ...(host.deploy || {}), [p.Name]: cmd.trim() } });
+    this.host = get('hosts', this.host.id);
+    toast('Deploy command saved');
+  }
+
   renderPorts(d) {
     if (!d.ports.length) return null;
     return h('details.dash-sec', { open: true }, h('summary', icon('plug', 16), ' Ports in use'),
@@ -213,11 +254,12 @@ export class DashboardSession {
   }
 
   async showLogs(c) {
+    if (!c.compose && !SAFE_NAME.test(c.name)) return;
     const pre = h('pre.logs-out', 'Loading…');
     const assistHost = { session: null };
     const fixBox = h('div');
     const reload = async () => {
-      const r = await this.exec(`${this.dockerCmd()} logs --tail 300 --timestamps ${q(c.name)} 2>&1`);
+      const r = await this.exec(c.compose ? `cd ${q(c.compose)} && ${this.dockerCmd()} compose logs --tail 200 --no-color 2>&1` : `${this.dockerCmd()} logs --tail 300 --timestamps ${q(c.name)} 2>&1`);
       pre.textContent = r.stdout || '(no output)';
       pre.scrollTop = pre.scrollHeight;
     };

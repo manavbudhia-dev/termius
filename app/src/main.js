@@ -3,9 +3,10 @@ import { h, icon, btn, iconBtn, toast, modal, clear } from './ui/dom.js';
 import { store, hasVault, createVault, unlockVault, tryDeviceUnlock, onChange, list, get, hostTitle, lockVault, persistNow, flushPersist } from './vault.js';
 import { flushAllRecorders } from './logs.js';
 import { native, isMobileDevice } from './transport.js';
-import { TermSession } from './terminal.js';
+import { TermSession, frequentFor } from './terminal.js';
 import { SftpSession } from './sftp.js';
 import { DashboardSession } from './dashboard.js';
+import { AgentSession } from './agent.js';
 import { hostsView } from './ui/hosts.js';
 import { keychainView, snippetsView, forwardsView, knownHostsView, startRule, resolveSnippet } from './ui/vaultviews.js';
 import { logsView, settingsView, teamsView } from './ui/system.js';
@@ -43,6 +44,7 @@ const app = {
   },
   openTerminal(host) { return this.addTab('term', new TermSession(host), host); },
   openSftp(host) { return this.addTab('sftp', new SftpSession(host), host); },
+  openAgent(host, goal) { return this.addTab('agent', new AgentSession(host, this, { goal }), host); },
   openDashboard(host) {
     const existing = this.tabs.find((t) => t.kind === 'dash' && t.host?.id === host.id && host.id);
     if (existing) return this.selectTab(existing.id);
@@ -66,7 +68,7 @@ const app = {
   popMenu(anchor, items) {
     document.querySelector('.popmenu')?.remove();
     const r = anchor.getBoundingClientRect();
-    const m = h('div.popmenu', items.filter(Boolean).map(([label, fn]) => h('button', { onclick: () => { m.remove(); fn(); } }, label)));
+    const m = h('div.popmenu', items.filter(Boolean).map(([label, fn]) => fn ? h('button', { onclick: () => { m.remove(); fn(); } }, label) : h('div.popmenu-head', label)));
     document.body.appendChild(m);
     const mw = m.offsetWidth, mh = m.offsetHeight;
     m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) + 'px';
@@ -97,9 +99,18 @@ const app = {
         this.renderTabs();
       } catch (e) { s.share = null; toastErr(e); }
     };
-    const snippetsMenu = (anchor) => this.popMenu(anchor, list('snippets').map((sn) => [sn.name, async () => { const sc = await resolveSnippet(sn); if (sc != null) s.send(sc.replace(/\n/g, '\r') + '\r'); s.focus(); }]).concat([[list('snippets').length ? '— Manage snippets' : 'No snippets — create one', () => { this.active = null; this.view = 'snippets'; this.render(); }]]));
+    const snippetsMenu = (anchor) => {
+      const freq = tab.host ? frequentFor(tab.host, 5) : [];
+      this.popMenu(anchor, [
+        ...(freq.length ? [['★ Often used here', null], ...freq.map((f) => [`  ${f.cmd.length > 48 ? f.cmd.slice(0, 45) + '…' : f.cmd}`, () => s.runCommand(f.cmd)])] : []),
+        ...(list('snippets').length ? [['Saved commands', null]] : []),
+        ...list('snippets').map((sn) => [`  ${sn.name}`, async () => { const sc = await resolveSnippet(sn); if (sc != null) { if (sc.includes('\n')) s.send(sc.replace(/\n/g, '\r') + '\r'); else s.runCommand(sc); } s.focus(); }]),
+        [list('snippets').length ? 'Manage saved commands…' : 'No saved commands yet: create one', () => { this.active = null; this.view = 'snippets'; this.render(); }],
+      ]);
+    };
     return [
-      tab.host && tab.kind !== 'dash' ? iconBtn('gauge', 'Server dashboard', () => this.openDashboard(tab.host)) : null,
+      tab.host && tab.kind !== 'dash' && tab.kind !== 'agent' ? iconBtn('gauge', 'Server dashboard', () => this.openDashboard(tab.host)) : null,
+      tab.host && tab.kind !== 'agent' ? iconBtn('robot', 'AI agent: give it a task', () => this.openAgent(tab.host)) : null,
       term && tab.host ? iconBtn('sftp', 'Open SFTP for this host', () => this.openSftp(tab.host)) : null,
       term && tab.kind === 'term' ? iconBtn('code', 'Snippets', (e) => snippetsMenu(e.currentTarget)) : null,
       term ? iconBtn('sparkle', 'AI command (Ctrl+Shift+I)', () => s.aiCommand()) : null,
@@ -168,8 +179,8 @@ const app = {
       this.mobileBar.style.display = n && !this.active ? '' : 'none';
       return;
     }
-    const tabEl = (t) => h('div.tab' + (t.id === this.active ? '.on' : '') + (t.session.state === 'connected' || t.kind === 'sftp' || t.kind === 'dash' ? '' : '.dim'), { onclick: () => this.selectTab(t.id), onauxclick: (e) => { if (e.button === 1) this.closeTab(t.id); } },
-      icon(t.kind === 'sftp' ? 'sftp' : t.kind === 'shared' ? 'eye' : t.kind === 'dash' ? 'gauge' : 'terminal', 14), h('span', t.title), t.session.share?.active ? icon('share', 12) : null,
+    const tabEl = (t) => h('div.tab' + (t.id === this.active ? '.on' : '') + (t.session.state === 'connected' || t.kind === 'sftp' || t.kind === 'dash' || t.kind === 'agent' ? '' : '.dim'), { onclick: () => this.selectTab(t.id), onauxclick: (e) => { if (e.button === 1) this.closeTab(t.id); } },
+      icon(t.kind === 'sftp' ? 'sftp' : t.kind === 'shared' ? 'eye' : t.kind === 'dash' ? 'gauge' : t.kind === 'agent' ? 'robot' : 'terminal', 14), h('span', t.title), t.session.share?.active ? icon('share', 12) : null,
       h('button.tab-x', { onclick: (e) => { e.stopPropagation(); this.closeTab(t.id); }, title: 'Close' }, icon('x', 12)));
     const terms = this.tabs.filter((t) => t.kind === 'term' || t.kind === 'shared').length;
     this.tabsEl.replaceChildren(
@@ -192,7 +203,7 @@ const app = {
     const visible = showSplit ? this.tabs.filter(isTerm) : [tab];
     const head = h('div.ws-head',
       mobile ? iconBtn('back', 'Back to vault', () => { this.active = null; this.render(); }) : null,
-      mobile ? h('select.input.tab-select', { onchange: (e) => this.selectTab(e.target.value) }, this.tabs.map((t) => h('option', { value: t.id, selected: t.id === tab.id }, `${t.kind === 'sftp' ? 'SFTP · ' : t.kind === 'dash' ? 'Dashboard · ' : ''}${t.title}`))) : h('div.ws-title', icon(tab.kind === 'sftp' ? 'sftp' : tab.kind === 'dash' ? 'gauge' : 'terminal', 15), h('span', tab.title), tab.host ? h('span.muted', tab.host.address) : null),
+      mobile ? h('select.input.tab-select', { onchange: (e) => this.selectTab(e.target.value) }, this.tabs.map((t) => h('option', { value: t.id, selected: t.id === tab.id }, `${t.kind === 'sftp' ? 'SFTP · ' : t.kind === 'dash' ? 'Dashboard · ' : ''}${t.title}`))) : h('div.ws-title', icon(tab.kind === 'sftp' ? 'sftp' : tab.kind === 'dash' ? 'gauge' : tab.kind === 'agent' ? 'robot' : 'terminal', 15), h('span', tab.title), tab.host ? h('span.muted', tab.host.address) : null),
       h('div.ws-tools', this.sessionTools(tab), mobile && this.tabs.filter((t) => t.kind === 'term').length > 1 ? iconBtn('broadcast', 'Broadcast input', () => { this.broadcast = !this.broadcast; toast(this.broadcast ? 'Broadcast ON' : 'Broadcast off'); this.renderWorkspace(); }, this.broadcast ? 'on' : '') : null,
         mobile ? iconBtn('x', 'Close session', () => this.closeTab(tab.id)) : null),
     );

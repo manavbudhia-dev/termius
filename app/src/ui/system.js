@@ -50,6 +50,7 @@ export function settingsView(app) {
     { key: 'copyOnSelect', label: 'Copy on select', type: 'checkbox' },
     { key: 'bell', label: 'Visual bell', type: 'checkbox' },
     { key: 'autocomplete', label: 'Autocomplete from history & snippets', type: 'checkbox', hint: 'Ctrl+Space or tap a suggestion to accept' },
+    { key: 'dangerGuard', label: 'Warn before risky commands', type: 'checkbox', hint: 'Asks before rm -rf, docker volume rm, stopping SSH, firewall resets…' },
     { key: 'keepalive', label: 'Keepalive interval (seconds)', type: 'number' },
     { key: 'recordSessions', label: 'Record sessions to logs', type: 'checkbox' },
   ], s);

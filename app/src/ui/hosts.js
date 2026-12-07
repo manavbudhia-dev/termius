@@ -270,7 +270,7 @@ export function hostsView(app) {
 
 async function hostMenu(app, x, anchor) {
   const items = [
-    ['Connect', () => app.openTerminal(x)], ['Dashboard', () => app.openDashboard(x)], ['Open SFTP', () => app.openSftp(x)],
+    ['Connect', () => app.openTerminal(x)], ['Dashboard', () => app.openDashboard(x)], ['AI agent', () => app.openAgent(x)], ['Open SFTP', () => app.openSftp(x)],
     ['Duplicate', () => { const { id, teamId, ...rest } = x; put('hosts', { ...rest, label: (x.label || x.address) + ' copy' }, teamId); }],
     ['Copy ssh command', () => { const e = effectiveHost(x); navigator.clipboard?.writeText(`ssh ${e.port && e.port != 22 ? `-p ${e.port} ` : ''}${e.username ? e.username + '@' : ''}${x.address}`); toast('Copied'); }],
     ['Delete', async () => { if (await confirmDlg('Delete host', `Delete ${hostTitle(x)}?`, 'Delete', true)) remove('hosts', x.id); }],

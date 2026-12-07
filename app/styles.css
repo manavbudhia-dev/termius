@@ -363,3 +363,28 @@ details.dash-sec summary { cursor: pointer; font-weight: 600; display: flex; ali
 .mobile .dash-wrap { padding: 12px 12px 40px; }
 .mobile .ctr { flex-wrap: wrap; } .mobile .ctr-actions { width: 100%; justify-content: flex-end; }
 .mobile .trow.port { grid-template-columns: 60px 1fr auto !important; }
+.save-bar { display: none; align-items: center; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 8%, var(--bg2)); font-size: 13px; }
+.save-bar.show { display: flex; } .save-bar .ico { color: var(--accent); } .save-bar code { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.save-bar .btn.small { margin: 0; }
+.popmenu-head { padding: 8px 11px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.popmenu button { white-space: pre; font-family: inherit; }
+.danger-box .danger-title { display: flex; align-items: center; gap: 8px; color: var(--warn); }
+.danger-box.high .danger-title { color: var(--danger); }
+.danger-cmd { display: block; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 10px 0; white-space: pre-wrap; word-break: break-all; }
+/* ---------- AI agent ---------- */
+.agent-intro { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+.agent-intro p { margin: 0; }
+.agent-examples .tag { font-size: 12px; padding: 4px 10px; }
+.field.check.inline { margin: 0 0 0 10px; } .field.check.inline span { font-size: 13px; color: var(--muted); }
+.agent-steps { display: flex; flex-direction: column; gap: 10px; }
+.agent-goal { display: flex; gap: 6px; align-items: center; color: var(--accent); } .agent-goal span { color: var(--fg); }
+.agent-step, .agent-summary { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.agent-step.thinking { flex-direction: row; align-items: center; gap: 10px; }
+.agent-step.risky { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+.agent-step-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.agent-thought { color: var(--muted); }
+.agent-cmd { display: block; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; white-space: pre-wrap; word-break: break-all; color: var(--fg); }
+.agent-summary { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); } .agent-summary.bad { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
+.agent-summary > div:nth-child(2) { white-space: pre-wrap; }
+.pill.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.agent-summary .agent-step-head { justify-content: flex-start; }

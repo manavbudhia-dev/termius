@@ -3,13 +3,14 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { native } from './transport.js';
-import { store, persist, list, get, hostTitle, effectiveHost } from './vault.js';
+import { store, persist, list, get, put, hostTitle, effectiveHost } from './vault.js';
 import { THEMES } from './themes.js';
 import { openHostConn, errText } from './connect.js';
 import { Recorder } from './logs.js';
-import { h, icon, btn, iconBtn, toast, modal, copyText } from './ui/dom.js';
+import { h, icon, btn, iconBtn, toast, modal, copyText, promptDlg } from './ui/dom.js';
 import * as ai from './ai.js';
 import { FixPanel, looksLikeError } from './fixer.js';
+import { checkDanger } from './danger.js';
 import { showDoctor } from './doctor.js';
 import { editHost } from './ui/hosts.js';
 import { get as vaultGet } from './vault.js';
@@ -39,6 +40,19 @@ export function termOptions() {
     cursorStyle: s.cursorStyle, cursorBlink: !!s.cursorBlink, scrollback: Number(s.scrollback) || 10000,
     allowProposedApi: true, macOptionIsMeta: true, rightClickSelectsWord: false, convertEol: false,
   };
+}
+
+// ---- per-server command frequency (for "save this command?" and favourites) ----
+const hostKey = (host) => host?.id || host?.address || '';
+function freqTable(host) {
+  store.settings._freq = store.settings._freq || {};
+  const k = hostKey(host); if (!k) return null;
+  return (store.settings._freq[k] = store.settings._freq[k] || {});
+}
+export function frequentFor(host, n = 6) {
+  const t = store.settings._freq?.[hostKey(host)] || {};
+  // risky commands are never offered as one-tap favourites
+  return Object.entries(t).filter(([cmd]) => !checkDanger(cmd)).sort((a, b) => b[1].n - a[1].n || b[1].t - a[1].t).slice(0, n).map(([cmd, v]) => ({ cmd, n: v.n }));
 }
 
 function history() { store.settings._history = store.settings._history || []; return store.settings._history; }
@@ -80,7 +94,8 @@ export class TermSession {
     this.fixBar = h('div.fix-bar', h('button.fix-chip', { type: 'button', onclick: () => { this.fixBar.classList.remove('show'); this.fix.open(this.lastFailed); } }, icon('sparkle', 14), h('span', 'Command failed. Fix this error')),
       h('button.fix-x', { type: 'button', title: 'Dismiss', onclick: () => this.fixBar.classList.remove('show') }, icon('x', 12)));
     this.outTotal = 0;
-    this.el = h('div.term-wrap', this.termEl, this.searchBox, this.overlay, this.fix.el, this.fixBar, this.suggest, this.keybar);
+    this.saveBar = h('div.save-bar');
+    this.el = h('div.term-wrap', this.termEl, this.searchBox, this.overlay, this.fix.el, this.fixBar, this.saveBar, this.suggest, this.keybar);
 
     this.term = new Terminal(termOptions());
     this.fit = new FitAddon(); this.search = new SearchAddon();
@@ -147,6 +162,10 @@ export class TermSession {
       return;
     }
     d = this.applyMods(d);
+    if (d === '\r' && this.line && !this.bypassDanger && store.settings.dangerGuard !== false && !this.secret) {
+      const risk = checkDanger(this.line);
+      if (risk) { this.confirmDanger(risk, this.line); return; } // Enter is held back until the user decides
+    }
     this.track(d);
     this.send(d);
     if (this.onInput) this.onInput(d, this);
@@ -176,7 +195,7 @@ export class TermSession {
     if (this.line === '' && d !== '\r') this.secret = this.atSecretPrompt();
     if (d === '\r') {
       if (this.line !== '') this.beginCommand(this.line == null ? '(command)' : this.line);
-      if (this.line && !this.secret && !this.atSecretPrompt()) remember(this.line);
+      if (this.line && !this.secret && !this.atSecretPrompt()) { remember(this.line); this.countCommand(this.line); }
       this.line = ''; this.secret = false;
     }
     else if (d === '\x7f' || d === '\b') { if (this.line != null) this.line = this.line.slice(0, -1); }
@@ -216,6 +235,44 @@ export class TermSession {
     const suffix = text.slice(this.line.length);
     this.userInput(suffix);
     this.term.focus();
+  }
+
+  // ---------- risky commands ----------
+  async confirmDanger(risk, command) {
+    const why = h('p', risk.why);
+    const explainBtn = ai.aiReady() ? btn('Explain this command', async () => { why.textContent = 'Thinking…'; try { why.textContent = await ai.explain(`Explain what this command will do and what could go wrong: ${command}`); } catch (e) { why.textContent = e.message; } }, 'small', 'sparkle') : null;
+    const ok = await modal(risk.level === 'high' ? 'Dangerous command' : 'Are you sure?', h('div.danger-box.' + risk.level,
+      h('div.danger-title', icon('bolt', 18), h('b', risk.title)), h('code.danger-cmd', command), why, explainBtn,
+      h('small.muted', 'You can turn these warnings off in Settings → Terminal.')),
+    [{ label: 'Cancel', value: false, cls: 'primary' }, { label: 'Run anyway', value: true, cls: 'danger' }]);
+    if (ok) { this.bypassDanger = true; try { this.userInput('\r'); } finally { this.bypassDanger = false; } }
+    this.term.focus();
+  }
+
+  // ---------- smart saved commands ----------
+  countCommand(cmd) {
+    cmd = cmd.trim(); if (cmd.length < 6 || cmd.length > 300) return;
+    const t = freqTable(this.host); if (!t) return;
+    const e = (t[cmd] = t[cmd] || { n: 0, t: 0 }); e.n++; e.t = Date.now();
+    const keys = Object.keys(t); if (keys.length > 300) { keys.sort((a, b) => t[a].t - t[b].t).slice(0, keys.length - 300).forEach((k) => delete t[k]); }
+    persist();
+    store.settings._freqDismissed = store.settings._freqDismissed || [];
+    const saved = list('snippets').some((s) => (s.script || '').trim() === cmd);
+    if (e.n === 3 && cmd.length >= 10 && !saved && !checkDanger(cmd) && !store.settings._freqDismissed.includes(cmd)) this.offerSave(cmd);
+  }
+  offerSave(cmd) {
+    const close = () => this.saveBar.classList.remove('show');
+    this.saveBar.replaceChildren(icon('star', 14), h('span', 'You run this often: '), h('code', cmd.length > 60 ? cmd.slice(0, 57) + '…' : cmd),
+      h('div.spacer'),
+      btn('Save it', async () => {
+        close();
+        const name = await promptDlg('Save command', 'Name', cmd.split(/\s+/).slice(0, 3).join(' '));
+        if (name) { put('snippets', { name, script: cmd, tags: [hostTitle(this.host)] }); toast('Saved. Find it under Saved commands or the </> button.'); }
+        this.term.focus();
+      }, 'primary small'),
+      h('button.fix-x', { type: 'button', title: "Don't ask again", onclick: () => { store.settings._freqDismissed.push(cmd); persist(); close(); } }, icon('x', 12)));
+    this.saveBar.classList.add('show');
+    setTimeout(close, 20000);
   }
 
   // ---------- error detection ----------
