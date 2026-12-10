@@ -14,14 +14,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Deploy over SSH
         env:
-          HOST: ${{ secrets.ORACLE_HOST }}
+          HOST: ${{ vars.DEPLOY_HOST || '130.210.81.200' }}   # wm-apps-micro
+          APP_DIR: ${{ vars.APP_DIR || '/srv/zealterm-sync' }}
           USER: ${{ secrets.ORACLE_USER }}
           KEY: ${{ secrets.ORACLE_SSH_KEY }}
           PORT: ${{ secrets.ORACLE_PORT }}
           DOMAIN: ${{ vars.SYNC_DOMAIN || secrets.SYNC_DOMAIN }}
         run: |
-          if [ -z "$HOST" ] || [ -z "$KEY" ]; then
-            echo "::notice::Add ORACLE_HOST, ORACLE_USER and ORACLE_SSH_KEY repo secrets to enable deploys."; exit 0
+          if [ -z "$KEY" ]; then
+            echo "::notice::Add the ORACLE_SSH_KEY repo secret to enable deploys."; exit 0
           fi
           USER="${USER:-ubuntu}"; PORT="${PORT:-22}"
           HOST="$(echo "$HOST" | tr -d '[:space:]')"; HOST="${HOST#*@}"   # tolerate "ubuntu@1.2.3.4" or stray spaces
@@ -37,7 +38,7 @@ jobs:
           fi
           ssh-keyscan -T 10 -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
           SSH="ssh -i ~/.ssh/id -p $PORT -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
-          $SSH "$USER@$HOST" 'mkdir -p ~/zealterm-sync'
+          $SSH "$USER@$HOST" "mkdir -p '$APP_DIR'"
           # data/ and .env stay on the server
-          rsync -az --delete --exclude data --exclude .env --exclude node_modules -e "$SSH" server/ "$USER@$HOST:~/zealterm-sync/"
-          $SSH "$USER@$HOST" "cd ~/zealterm-sync && DOMAIN='$DOMAIN' bash install.sh"
+          rsync -az --delete --exclude data --exclude .env --exclude node_modules -e "$SSH" server/ "$USER@$HOST:$APP_DIR/"
+          $SSH "$USER@$HOST" "cd '$APP_DIR' && DOMAIN='$DOMAIN' bash install.sh"
